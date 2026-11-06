@@ -185,6 +185,16 @@ function useToast() {
   return { toast, show };
 }
 
+// ── Storage quota ──────────────────────────────────────────────────────────
+// Límites del plan Free de Supabase. Si se pasan, Supabase bloquea todo el
+// proyecto (la web deja de cargar), así que el admin avisa antes.
+const FILES_LIMIT_BYTES = 1024 ** 3;
+const DB_LIMIT_BYTES = 500 * 1024 ** 2;
+const STORAGE_WARN_RATIO = 0.8;
+const STORAGE_DANGER_RATIO = 0.95;
+
+type StorageWarning = { label: string; usedMb: number; limitMb: number; ratio: number };
+
 // ── Main component ─────────────────────────────────────────────────────────
 export default function AdminPage() {
   const [screen, setScreen] = useState<"loading" | "login" | "app">("loading");
@@ -206,6 +216,7 @@ export default function AdminPage() {
   const [previewMode, setPreviewMode] = useState<"card" | "detail">("card");
   const [previewImages, setPreviewImages] = useState<string[]>([]);
   const [pendingFiles, setPendingFiles] = useState<File[]>([]);
+  const [storageWarning, setStorageWarning] = useState<StorageWarning | null>(null);
   const { toast, show } = useToast();
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -234,6 +245,7 @@ export default function AdminPage() {
       refreshActivity();
       setScreen("app");
       loadProperties();
+      checkStorage();
     };
     check();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -263,6 +275,19 @@ export default function AdminPage() {
     setProperties((data || []).map((r) => mapRow(r as Record<string, unknown>)));
   };
 
+  const checkStorage = async () => {
+    const { data, error } = await supabase.rpc("storage_usage");
+    if (error || !data) return;
+    const usage = data as { files_bytes: number; db_bytes: number };
+    const worst = [
+      { label: "Archivos (fotos y documentos)", used: usage.files_bytes, limit: FILES_LIMIT_BYTES },
+      { label: "Base de datos", used: usage.db_bytes, limit: DB_LIMIT_BYTES },
+    ]
+      .map((u) => ({ label: u.label, usedMb: Math.round(u.used / 1024 ** 2), limitMb: Math.round(u.limit / 1024 ** 2), ratio: u.used / u.limit }))
+      .sort((a, b) => b.ratio - a.ratio)[0];
+    setStorageWarning(worst.ratio >= STORAGE_WARN_RATIO ? worst : null);
+  };
+
   // ── Login ─────────────────────────────────────────────────────────────────
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -279,6 +304,7 @@ export default function AdminPage() {
     setTab("list");
     setAdminEmail(email);
     show("Acceso correcto");
+    checkStorage();
     await loadProperties();
   };
 
@@ -631,6 +657,36 @@ export default function AdminPage() {
       </div>
 
       <div className="max-w-[1300px] mx-auto px-5 py-8">
+        {/* Storage quota warning */}
+        {storageWarning && (
+          <div
+            role="alert"
+            className={`mb-6 border px-4 py-3 flex items-start justify-between gap-4 ${
+              storageWarning.ratio >= STORAGE_DANGER_RATIO
+                ? "border-red-300 bg-red-50 text-red-800"
+                : "border-amber-300 bg-amber-50 text-amber-900"
+            }`}
+          >
+            <div className="text-[12px] leading-relaxed">
+              <p className="font-bold uppercase tracking-wide text-[11px] mb-1">
+                {storageWarning.ratio >= STORAGE_DANGER_RATIO ? "Supabase casi sin espacio" : "Supabase se está quedando sin espacio"}
+              </p>
+              <p>
+                {storageWarning.label}: {storageWarning.usedMb} MB de {storageWarning.limitMb} MB ({Math.round(storageWarning.ratio * 100)}%).
+                Si se pasa del límite, Supabase bloquea el proyecto y la web deja de mostrar las propiedades.
+                Liberá espacio o pasá a un plan pago antes de llegar al 100%.
+              </p>
+            </div>
+            <button
+              onClick={() => setStorageWarning(null)}
+              aria-label="Cerrar aviso"
+              className="text-[11px] font-semibold uppercase tracking-wide opacity-70 hover:opacity-100 shrink-0"
+            >
+              Cerrar
+            </button>
+          </div>
+        )}
+
         {/* Tabs */}
         <div className="flex items-center gap-1 mb-6 border-b border-[#e5e5e5]">
           <button

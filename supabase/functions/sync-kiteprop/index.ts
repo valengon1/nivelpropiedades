@@ -58,6 +58,7 @@ interface DbProperty {
   description: string;
   image: string;
   images: string[];
+  source_images: string[] | null;
   featured: boolean;
   publish_status: string;
   source_synced_at: string | null;
@@ -221,8 +222,17 @@ async function getAllPropertyUrls(): Promise<{
 
 // ─── KiteProp Scraper: Property Detail ───────────────────────────────────────
 
-function parsePropertyType(title: string): string {
+function parsePropertyType(title: string, category: string): string {
   const t = title.toUpperCase();
+  // La categoría de KiteProp es la fuente de verdad; el título queda de fallback
+  // (un chalet o un dúplex no siempre dicen "CASA" o "DEPARTAMENTO").
+  const c = category.toLowerCase();
+  if (c.startsWith("departamento")) return "Departamento";
+  if (c.startsWith("casa")) return "Casa";
+  if (c.startsWith("ph")) return "PH";
+  if (c.startsWith("local")) return "Local";
+  if (c.startsWith("oficina")) return "Oficina";
+  if (c.startsWith("terreno")) return t.includes("LOTE") ? "Lote" : "Terreno";
   if (t.includes("DEPARTAMENTO") || t.includes("DPTO")) return "Departamento";
   if (/\bPH\b/.test(t)) return "PH";
   if (t.includes("DUPLEX") || t.includes("DÚPLEX")) return "Departamento";
@@ -375,7 +385,7 @@ async function scrapePropertyDetail(url: string, operation: "venta" | "alquiler"
   const price = normalizePrice(priceRaw);
 
   // ── Tipo de propiedad ────────────────────────────────────────────────────────
-  const type = parsePropertyType(title);
+  const type = parsePropertyType(title, extractTableField(html, "Categor[ií]a"));
 
   // ── Ambientes ────────────────────────────────────────────────────────────────
   let rooms = 0;
@@ -405,7 +415,8 @@ async function scrapePropertyDetail(url: string, operation: "venta" | "alquiler"
 
   // ── Garage / Cochera ──────────────────────────────────────────────────────────
   let garage = "No posee";
-  const garageMatch = text.match(/(\d+)\s*coch(?:era)?/i);
+  const parkingMatch = extractTableField(html, "Estacionamientos").match(/\d+/);
+  const garageMatch = parkingMatch ? [parkingMatch[0], parkingMatch[0]] : text.match(/(\d+)\s*coch(?:era)?/i);
   if (garageMatch) {
     const n = parseInt(garageMatch[1]);
     garage = `${n} ${n === 1 ? "cochera" : "cocheras"}`;
@@ -418,7 +429,8 @@ async function scrapePropertyDetail(url: string, operation: "venta" | "alquiler"
   const expMatch =
     text.match(/(?:Monthly Expenses|Expensas?\s*mensual(?:es)?)\s*:?\s*(ARS|USD)\s*([\d.,]+)/i) ||
     text.match(/Expensas?\s*:?\s*([\$ARS USD]+[\d.,]+)/i);
-  if (expMatch) {
+  // El segundo patrón también acepta "Expensas ." sin ningún dígito.
+  if (expMatch && /\d/.test(expMatch[2] ?? expMatch[1])) {
     const currency = expMatch[1]?.toUpperCase();
     const amount = expMatch[2] ?? expMatch[1];
     // Normalize to Argentine display format: strip non-numeric chars, remove decimal
@@ -574,6 +586,22 @@ function imagesChanged(kite: string[], db: string[]): boolean {
   return kn.some((u, i) => u !== dn[i]);
 }
 
+/**
+ * Indica si las fotos con marca de agua quedaron desactualizadas respecto de
+ * KiteProp. Si todavía no hay referencia guardada (source_images), solo se puede
+ * comparar la cantidad, y únicamente en fotos generadas por el botón de marca
+ * (wm-*): las subidas a mano desde el admin no se reemplazan.
+ */
+function watermarkedImagesStale(kite: KiteProperty, db: DbProperty): boolean {
+  if (kite.kiteImages.length === 0) return false;
+  if (db.source_images) return imagesChanged(kite.kiteImages, db.source_images);
+  const dbImgs = db.images ?? [];
+  return (
+    kite.kiteImages.length !== dbImgs.length &&
+    dbImgs.every((u) => /\/wm-\d+-\d+\.jpg/.test(u))
+  );
+}
+
 function getImgExtension(url: string): string {
   const m = url.match(/\.([a-z]{3,4})(?:\?|$)/i);
   return (m?.[1] ?? "jpg").toLowerCase();
@@ -720,6 +748,12 @@ function findMatch(kite: KiteProperty, db: DbProperty[]): DbProperty | null {
   const byUrl = db.find((p) => p.source_url === kite.sourceUrl);
   if (byUrl) return byUrl;
 
+  // Los fallbacks de abajo son solo para filas que todavía no están vinculadas a
+  // un aviso: dos avisos activos pueden compartir dirección (p. ej. el mismo lote
+  // publicado dos veces a distinto precio) y, si colapsan en una fila, se pisan
+  // entre sí en cada sync.
+  const unlinked = db.filter((p) => !p.kiteprop_id);
+
   // 3. Por título normalizado + operación
   // (Requiere que también coincida la operación: un mismo inmueble puede
   // publicarse en venta Y en alquiler con títulos idénticos -por copy/paste
@@ -732,14 +766,14 @@ function findMatch(kite: KiteProperty, db: DbProperty[]): DbProperty | null {
       .replace(/[\u0300-\u036f]/g, "")
       .replace(/[^a-z0-9]/g, "");
   const kiteNorm = norm(kite.title);
-  const byTitle = db.find(
+  const byTitle = unlinked.find(
     (p) => norm(p.title) === kiteNorm && p.operation === kite.operation
   );
   if (byTitle) return byTitle;
 
   // 4. Por dirección + operación
   if (kite.address.length > 5) {
-    const byAddr = db.find(
+    const byAddr = unlinked.find(
       (p) => p.address === kite.address && p.operation === kite.operation
     );
     if (byAddr) return byAddr;
@@ -762,14 +796,17 @@ function hasChanges(kite: KiteProperty, db: DbProperty): boolean {
   const checks: [string, unknown, unknown][] = [
     ["title", kite.title, db.title],
     ["operation", kite.operation, db.operation],
+    ["type", kite.type, db.type],
     ["price", kite.price, db.price],
     ["address", kite.address, db.address],
     ["location", kite.location, db.location],
+    ["zone", kite.zone, db.zone],
     ["lat", kite.lat, db.lat],
     ["lng", kite.lng, db.lng],
     ["rooms", kite.rooms, db.rooms],
     ["meters", kite.meters, db.meters],
     ["bathrooms", kite.bathrooms, db.bathrooms],
+    ["garage", kite.garage, db.garage],
     ["expenses", kite.expenses, db.expenses],
     ["description", kite.description, db.description],
   ];
@@ -779,10 +816,13 @@ function hasChanges(kite: KiteProperty, db: DbProperty): boolean {
     if (fieldChanged(label, a, b)) changed = true;
   }
 
-  // Skip image comparison if watermarked — watermarked URLs will always differ from KiteProp URLs.
+  // Watermarked URLs will always differ from KiteProp URLs, so those are compared against source_images.
   const dbImgs = db.images ?? (db.image ? [db.image] : []);
   const watermarked = dbImgs.some((u) => u.includes("wm=1"));
-  if (!watermarked && imagesChanged(kite.kiteImages, db.images ?? [])) {
+  if (watermarked && watermarkedImagesStale(kite, db)) {
+    console.log(`[SYNC]   ↳ 'images': fotos con marca desactualizadas → ${kite.kiteImages.length} imágenes`);
+    changed = true;
+  } else if (!watermarked && imagesChanged(kite.kiteImages, db.images ?? [])) {
     console.log(`[SYNC]   ↳ 'images': ${db.images?.length ?? 0} → ${kite.kiteImages.length} imágenes`);
     changed = true;
   }
@@ -849,6 +889,7 @@ function buildPayload(
     keywords: buildKeywords(kite),
     image: cover,
     images: finalImages,
+    source_images: kite.kiteImages,
     kiteprop_id: kite.kitepropId,
     source_url: kite.sourceUrl,
     source_synced_at: new Date().toISOString(),
@@ -964,13 +1005,15 @@ async function syncAll(
 
       if (!changed) {
         // Sin cambios — solo actualizar campos de sync si faltan
-        if (!existing.kiteprop_id || !existing.source_url) {
+        const missingSourceImages = !existing.source_images && kite.kiteImages.length > 0;
+        if (!existing.kiteprop_id || !existing.source_url || missingSourceImages) {
           if (!dry) {
             await supabase
               .from("properties")
               .update({
                 kiteprop_id: kite.kitepropId,
                 source_url: kite.sourceUrl,
+                source_images: kite.kiteImages.length > 0 ? kite.kiteImages : existing.source_images,
                 source_synced_at: new Date().toISOString(),
               })
               .eq("id", existing.id);
@@ -984,9 +1027,11 @@ async function syncAll(
       // ── ACTUALIZAR ─────────────────────────────────────────────────────────
       console.log(`[SYNC] ✎ propiedad actualizada: "${kite.title}" (KP${kite.kitepropId})`);
 
-      // If images were manually watermarked, preserve them — never overwrite with KiteProp URLs.
+      // If images were manually watermarked, preserve them — unless the photos changed in KiteProp.
+      // The new ones go live without a watermark and the admin button becomes available again.
       const existingImgs = existing.images ?? (existing.image ? [existing.image] : []);
-      const isWatermarked = existingImgs.some((u) => u.includes("wm=1"));
+      const isWatermarked =
+        existingImgs.some((u) => u.includes("wm=1")) && !watermarkedImagesStale(kite, existing);
 
       let finalImages = isWatermarked ? existingImgs : kite.kiteImages;
       if (!isWatermarked) {
@@ -1017,6 +1062,7 @@ async function syncAll(
         : "Publicada";
 
       const payload = buildPayload(kite, finalImages, keepStatus);
+      if (kite.kiteImages.length === 0) payload.source_images = existing.source_images;
 
       if (!dry) {
         const { error } = await supabase
