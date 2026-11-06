@@ -1157,6 +1157,23 @@ async function syncAll(
 
 // ─── HTTP Handler ─────────────────────────────────────────────────────────────
 
+async function removeOrphanImages(supabase: ReturnType<typeof createClient>): Promise<void> {
+  const { data, error } = await supabase.rpc("orphan_property_images", { max_files: 500 });
+  if (error) {
+    console.error(`[SYNC] ✗ Error buscando fotos sin usar: ${error.message}`);
+    return;
+  }
+  const paths = (data as string[]) ?? [];
+  for (let i = 0; i < paths.length; i += 100) {
+    const { error: rmErr } = await supabase.storage.from(STORAGE_BUCKET).remove(paths.slice(i, i + 100));
+    if (rmErr) {
+      console.error(`[SYNC] ✗ Error borrando fotos sin usar: ${rmErr.message}`);
+      return;
+    }
+  }
+  if (paths.length) console.log(`[SYNC] 🗑 ${paths.length} fotos sin usar borradas`);
+}
+
 const CORS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
@@ -1193,6 +1210,12 @@ serve(async (req: Request) => {
 
   try {
     const result = await syncAll(supabase, dry, uploadImages);
+
+    // Una vez por día (corrida de las 07:00 UTC) se borran las fotos que ya no usa ninguna propiedad.
+    const now = new Date();
+    if (!dry && now.getUTCHours() === 7 && now.getUTCMinutes() < 5) {
+      await removeOrphanImages(supabase);
+    }
     const elapsed = ((Date.now() - t0) / 1000).toFixed(1);
 
     const summary = {
