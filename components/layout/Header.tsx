@@ -25,6 +25,9 @@ export function Header() {
   const [activeOp, setActiveOp] = useState<string | null>(null);
   const reduceMotion = useReducedMotion();
   const [isNavidad, setIsNavidad] = useState(false);
+  // La animación del gorro se dispara al entrar el mouse y siempre termina
+  // completa (se limpia en onAnimationEnd), aunque el mouse salga antes.
+  const [saludando, setSaludando] = useState(false);
 
   useEffect(() => {
     // Se calcula en el cliente: el sitio es export estático y la fecha
@@ -101,6 +104,7 @@ export function Header() {
             <Link
               href="/"
               className="flex items-center flex-shrink-0"
+              onMouseEnter={() => isNavidad && setSaludando(true)}
               onClick={(e) => {
                 setMenuOpen(false);
                 if (pathname === "/") {
@@ -126,8 +130,12 @@ export function Header() {
                     src="/gorro-navidad.svg"
                     alt=""
                     aria-hidden="true"
-                    className="pointer-events-none absolute"
-                    style={{ left: "6.2%", top: "-26%", width: "13%" }}
+                    className={cn(
+                      "gorro-navidad pointer-events-none absolute",
+                      saludando && "saludando"
+                    )}
+                    style={{ left: "4.05%", top: "-28.4%", width: "21.6%" }}
+                    onAnimationEnd={() => setSaludando(false)}
                   />
                 )}
               </span>
