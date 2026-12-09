@@ -113,7 +113,7 @@ export function Header() {
                 }
               }}
             >
-              <span className="relative inline-block translate-y-[5px]">
+              <span className="relative inline-block translate-y-[8px]">
                 <Image
                   src="/logo-header.png"
                   alt="Nivel Propiedades"
