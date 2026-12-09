@@ -24,6 +24,15 @@ export function Header() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [activeOp, setActiveOp] = useState<string | null>(null);
   const reduceMotion = useReducedMotion();
+  const [isNavidad, setIsNavidad] = useState(false);
+
+  useEffect(() => {
+    // Se calcula en el cliente: el sitio es export estático y la fecha
+    // de build no sirve.
+    const d = new Date();
+    const m = d.getMonth();
+    setIsNavidad(m === 11 || (m === 0 && d.getDate() <= 6));
+  }, []);
 
   useEffect(() => {
     const handleScroll = () => setScrolled(window.scrollY > 20);
@@ -100,14 +109,28 @@ export function Header() {
                 }
               }}
             >
-              <Image
-                src="/logo-header.png"
-                alt="Nivel Propiedades"
-                width={140}
-                height={40}
-                className="h-10 w-auto object-contain"
-                priority
-              />
+              <span className="relative inline-block">
+                <Image
+                  src="/logo-header.png"
+                  alt="Nivel Propiedades"
+                  width={140}
+                  height={40}
+                  className="h-10 w-auto object-contain"
+                  priority
+                />
+                {/* Gorrito navideño sobre el edificio del medio (1/12 al 6/1).
+                    Posición en % del logo para que escale con él. */}
+                {isNavidad && (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src="/gorro-navidad.svg"
+                    alt=""
+                    aria-hidden="true"
+                    className="pointer-events-none absolute"
+                    style={{ left: "6.2%", top: "-26%", width: "13%" }}
+                  />
+                )}
+              </span>
             </Link>
 
             {/* Desktop nav */}

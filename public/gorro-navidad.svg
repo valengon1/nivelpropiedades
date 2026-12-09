@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <defs>
+    <linearGradient id="red" x1="0" y1="0" x2="1" y2="0.3">
+      <stop offset="0" stop-color="#e2453b"/>
+      <stop offset="0.45" stop-color="#c41f22"/>
+      <stop offset="1" stop-color="#7d0f12"/>
+    </linearGradient>
+    <linearGradient id="fold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#8a1115" stop-opacity="0"/>
+      <stop offset="1" stop-color="#5c0a0d" stop-opacity="0.55"/>
+    </linearGradient>
+    <linearGradient id="fur" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.6" stop-color="#f1efeb"/>
+      <stop offset="1" stop-color="#cfcac2"/>
+    </linearGradient>
+    <radialGradient id="pom" cx="0.38" cy="0.35" r="0.7">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.6" stop-color="#eeebe6"/>
+      <stop offset="1" stop-color="#bdb7ae"/>
+    </radialGradient>
+    <filter id="soft" x="-20%" y="-20%" width="140%" height="160%">
+      <feDropShadow dx="0" dy="1.5" stdDeviation="1.2" flood-color="#000" flood-opacity="0.25"/>
+    </filter>
+  </defs>
+  <g filter="url(#soft)">
+    <!-- cuerpo -->
+    <path d="M27 70 C29 50 38 30 55 20 C67 13 80 16 87 30 C82 27 76 27 71 31 C65 37 67 52 73 70 Z" fill="url(#red)"/>
+    <!-- pliegue / sombra de la caída -->
+    <path d="M71 31 C65 37 67 52 73 70 L64 70 C60 54 61 40 71 31 Z" fill="url(#fold)"/>
+    <!-- brillo suave -->
+    <path d="M34 64 C36 48 42 35 52 27" fill="none" stroke="#ff8a7a" stroke-opacity="0.35" stroke-width="3" stroke-linecap="round"/>
+    <!-- borde de piel, curvado siguiendo el techo -->
+    <path d="M20 80 C22 73 24 71 28 69 Q50 60 72 69 C76 71 78 73 80 80 C78 85 74 85 72 83 Q50 74 28 83 C26 85 22 85 20 80 Z" fill="url(#fur)"/>
+    <path d="M26 79 Q50 69 74 79" fill="none" stroke="#bdb7ae" stroke-opacity="0.5" stroke-width="1.2" stroke-dasharray="2 3" stroke-linecap="round"/>
+    <!-- pompón -->
+    <circle cx="87" cy="33" r="7.5" fill="url(#pom)"/>
+  </g>
+</svg>
