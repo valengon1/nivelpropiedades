@@ -113,13 +113,13 @@ export function Header() {
                 }
               }}
             >
-              <span className="relative inline-block">
+              <span className="relative inline-block translate-y-[5px]">
                 <Image
                   src="/logo-header.png"
                   alt="Nivel Propiedades"
-                  width={140}
-                  height={40}
-                  className="h-10 w-auto object-contain"
+                  width={180}
+                  height={48}
+                  className="h-12 w-auto object-contain"
                   priority
                 />
                 {/* Gorrito navideño sobre el edificio del medio (1/12 al 6/1).
