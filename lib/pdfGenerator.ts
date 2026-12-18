@@ -37,6 +37,8 @@ export async function generateSolicitudPdf(
   const { default: jsPDF } = await import("jspdf");
 
   const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+  // Las fichas de propietarios no incluyen datos laborales, habitacionales ni fotos del DNI.
+  const esPropietario = solicitud.tipo === "propietario";
 
   const pageW = 210;
   const pageH = 297;
@@ -125,7 +127,7 @@ export async function generateSolicitudPdf(
   // Título principal
   doc.setTextColor(...NEGRO);
   setFont(22, "bold");
-  doc.text("SOLICITUD DE DATOS PERSONALES", margin, margin + 38);
+  doc.text(esPropietario ? "DATOS DEL PROPIETARIO" : "SOLICITUD DE DATOS PERSONALES", margin, margin + 38);
 
 
   // Información de la solicitud
@@ -203,7 +205,7 @@ export async function generateSolicitudPdf(
     setFont(9, "bold");
     doc.setTextColor(255, 255, 255);
     doc.text(
-      `PERSONA ${personaNum} DE ${solicitud.cantidad_personas}  ·  ${solicitud.direccion}`,
+      `${esPropietario ? "PROPIETARIO" : `PERSONA ${personaNum} DE ${solicitud.cantidad_personas}`}  ·  ${solicitud.direccion}`,
       pageW / 2,
       9,
       { align: "center" }
@@ -266,6 +268,7 @@ export async function generateSolicitudPdf(
     ]);
     y += 4;
 
+    if (!esPropietario) {
     // ── Datos laborales ──────────────────────────
     y = checkPageBreak(y, 35);
     y = sectionHeader(y, "Datos Laborales");
@@ -360,6 +363,7 @@ export async function generateSolicitudPdf(
     }
 
     y += imgH + 6;
+    }
 
     // Footer por página
     const fY = pageH - margin - 5;
@@ -367,7 +371,9 @@ export async function generateSolicitudPdf(
     setFont(6.5, "normal");
     doc.setTextColor(...GRIS_TEXTO);
     doc.text(
-      `Nivel Propiedades  ·  Persona ${personaNum} de ${solicitud.cantidad_personas}`,
+      esPropietario
+        ? "Nivel Propiedades  ·  Ficha de propietario"
+        : `Nivel Propiedades  ·  Persona ${personaNum} de ${solicitud.cantidad_personas}`,
       pageW / 2,
       fY,
       { align: "center" }

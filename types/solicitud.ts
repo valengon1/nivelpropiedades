@@ -1,9 +1,22 @@
 // ── Solicitud (tabla principal) ───────────────────────────────
-export type SolicitudEstado = "pendiente" | "completada" | "vencida";
+export type SolicitudEstado = "pendiente" | "completada" | "vencida" | "cancelada";
+
+/** A quién se le piden los datos: define qué pasos tiene el formulario. */
+export type SolicitudTipo = "inquilino" | "propietario";
 
 export interface Solicitud {
   id: number;
   token: string;
+  tipo: SolicitudTipo;
+  /** Propiedad (inmueble) a la que pertenece la solicitud. */
+  inmueble_id: number | null;
+  /** Propietario registrado a partir de esta solicitud (o al que va dirigida). */
+  propietario_id: number | null;
+  /** Fecha en que el inquilino se pasó al historial de la propiedad. */
+  desvinculada_at: string | null;
+  cancelada_at: string | null;
+  /** Aviso generado por el sistema (p. ej. DNI ya registrado). */
+  nota_sistema: string | null;
   direccion: string;
   nombre_ref: string | null;
   cantidad_personas: number;
@@ -104,6 +117,7 @@ export type FormStep =
   | "documentacion"
   | "revision";
 
+/** Pasos del formulario de inquilinos (formulario original, sin cambios). */
 export const FORM_STEPS: FormStep[] = [
   "personal",
   "domicilio",
@@ -112,6 +126,21 @@ export const FORM_STEPS: FormStep[] = [
   "documentacion",
   "revision",
 ];
+
+/**
+ * Pasos del formulario de propietarios: los mismos primeros pasos del de
+ * inquilinos, terminando donde empiezan los datos laborales.
+ */
+export const OWNER_FORM_STEPS: FormStep[] = ["personal", "domicilio", "revision"];
+
+export function getFormSteps(tipo: SolicitudTipo): FormStep[] {
+  return tipo === "propietario" ? OWNER_FORM_STEPS : FORM_STEPS;
+}
+
+export const TIPO_LABELS: Record<SolicitudTipo, string> = {
+  inquilino: "Inquilino",
+  propietario: "Propietario",
+};
 
 export const STEP_LABELS: Record<FormStep, string> = {
   personal: "Datos personales",
@@ -135,6 +164,12 @@ export function mapDbSolicitud(r: Record<string, unknown>): Solicitud {
   return {
     id: r.id as number,
     token: r.token as string,
+    tipo: (r.tipo as SolicitudTipo) || "inquilino",
+    inmueble_id: (r.inmueble_id as number) ?? null,
+    propietario_id: (r.propietario_id as number) ?? null,
+    desvinculada_at: (r.desvinculada_at as string) || null,
+    cancelada_at: (r.cancelada_at as string) || null,
+    nota_sistema: (r.nota_sistema as string) || null,
     direccion: (r.direccion as string) || "",
     nombre_ref: (r.nombre_ref as string) || null,
     cantidad_personas: (r.cantidad_personas as number) || 1,

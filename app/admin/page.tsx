@@ -7,7 +7,7 @@ import { supabase } from "@/lib/supabase";
 import { PropertyCard } from "@/components/properties/PropertyCard";
 import { PropertyDetail } from "@/components/properties/PropertyDetail";
 import { type Property } from "@/types/property";
-import { AdminSolicitudes } from "@/components/solicitudes/AdminSolicitudes";
+import { GestionPanel } from "@/components/solicitudes/admin/GestionPanel";
 
 // ── Types ─────────────────────────────────────────────────────────────────
 interface AdminProperty {
@@ -202,7 +202,7 @@ export default function AdminPage() {
   const [password, setPassword] = useState("");
   const [loginError, setLoginError] = useState(false);
   const [properties, setProperties] = useState<AdminProperty[]>([]);
-  const [tab, setTab] = useState<"list" | "form" | "solicitudes">("list");
+  const [tab, setTab] = useState<"list" | "form" | "solicitudes" | "propietarios">("list");
   const [adminEmail, setAdminEmail] = useState("");
   const [form, setForm] = useState<AdminProperty>(EMPTY_PROPERTY);
   const [editingId, setEditingId] = useState<string | number | null>(null);
@@ -243,6 +243,7 @@ export default function AdminPage() {
         return;
       }
       refreshActivity();
+      setAdminEmail(data.session.user.email || "");
       setScreen("app");
       loadProperties();
       checkStorage();
@@ -688,10 +689,10 @@ export default function AdminPage() {
         )}
 
         {/* Tabs */}
-        <div className="flex items-center gap-1 mb-6 border-b border-[#e5e5e5]">
+        <div className="flex items-center gap-1 mb-6 border-b border-[#e5e5e5] overflow-x-auto -mx-5 px-5 sm:mx-0 sm:px-0">
           <button
             onClick={() => setTab("list")}
-            className={`h-10 px-5 text-[11px] font-semibold tracking-[0.08em] uppercase border-b-2 transition-colors ${
+            className={`h-10 px-4 sm:px-5 text-[11px] font-semibold tracking-[0.08em] uppercase border-b-2 transition-colors whitespace-nowrap flex-shrink-0 ${
               tab === "list" ? "border-[#0a0a0a] text-[#0a0a0a]" : "border-transparent text-[#a3a3a3] hover:text-[#6b6b6b]"
             }`}
           >
@@ -699,7 +700,7 @@ export default function AdminPage() {
           </button>
           <button
             onClick={startNew}
-            className={`h-10 px-5 text-[11px] font-semibold tracking-[0.08em] uppercase border-b-2 transition-colors ${
+            className={`h-10 px-4 sm:px-5 text-[11px] font-semibold tracking-[0.08em] uppercase border-b-2 transition-colors whitespace-nowrap flex-shrink-0 ${
               tab === "form" ? "border-[#0a0a0a] text-[#0a0a0a]" : "border-transparent text-[#a3a3a3] hover:text-[#6b6b6b]"
             }`}
           >
@@ -707,11 +708,19 @@ export default function AdminPage() {
           </button>
           <button
             onClick={() => setTab("solicitudes")}
-            className={`h-10 px-5 text-[11px] font-semibold tracking-[0.08em] uppercase border-b-2 transition-colors ${
+            className={`h-10 px-4 sm:px-5 text-[11px] font-semibold tracking-[0.08em] uppercase border-b-2 transition-colors whitespace-nowrap flex-shrink-0 ${
               tab === "solicitudes" ? "border-[#0a0a0a] text-[#0a0a0a]" : "border-transparent text-[#a3a3a3] hover:text-[#6b6b6b]"
             }`}
           >
             Solicitudes de datos
+          </button>
+          <button
+            onClick={() => setTab("propietarios")}
+            className={`h-10 px-4 sm:px-5 text-[11px] font-semibold tracking-[0.08em] uppercase border-b-2 transition-colors whitespace-nowrap flex-shrink-0 ${
+              tab === "propietarios" ? "border-[#0a0a0a] text-[#0a0a0a]" : "border-transparent text-[#a3a3a3] hover:text-[#6b6b6b]"
+            }`}
+          >
+            Propietarios
           </button>
         </div>
 
@@ -848,8 +857,8 @@ export default function AdminPage() {
         )}
 
         {/* ── SOLICITUDES TAB ───────────────────────────── */}
-        {tab === "solicitudes" && (
-          <AdminSolicitudes adminEmail={adminEmail} />
+        {(tab === "solicitudes" || tab === "propietarios") && (
+          <GestionPanel vista={tab} onVistaChange={setTab} adminEmail={adminEmail} />
         )}
 
         {/* ── FORM TAB ──────────────────────────────────── */}
