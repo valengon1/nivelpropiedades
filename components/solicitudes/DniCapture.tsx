@@ -669,6 +669,8 @@ function ManualCornersEditor({ imageUrl, naturalW, naturalH, onApply, onSkip, on
 interface Props {
   tipo: "frente" | "dorso";
   currentUrl: string;
+  /** Imagen local de la foto ya cargada (las guardadas no son públicas). */
+  localPreview?: string;
   onConfirm: (processedBlob: Blob, previewUrl: string) => void;
   disabled?: boolean;
 }
@@ -677,7 +679,7 @@ type Stage = "idle" | "camera" | "preparing" | "processing" | "manual" | "previe
 
 // ── Main component ─────────────────────────────────────────────
 
-export function DniCapture({ tipo, currentUrl, onConfirm, disabled }: Props) {
+export function DniCapture({ tipo, currentUrl, localPreview, onConfirm, disabled }: Props) {
   const [stage, setStage]               = useState<Stage>(currentUrl ? "done" : "idle");
   const [statusMsg, setStatusMsg]       = useState("");
   const [originalPreview, setOrigPrev]  = useState("");
@@ -827,7 +829,10 @@ export function DniCapture({ tipo, currentUrl, onConfirm, disabled }: Props) {
     e.target.value = "";
   }, [handleFile]);
 
-  const displayUrl = stage === "done" ? (currentUrl || processedPreview) : "";
+  // Se muestra la imagen local; la guardada en el servidor es privada, así
+  // que si no hay copia local (p. ej. al retomar la carga) se indica que ya
+  // está cargada.
+  const displayUrl = stage === "done" ? (processedPreview || localPreview || "") : "";
 
   return (
     <div className="border border-[#e8e8e4] bg-white overflow-hidden">
@@ -973,14 +978,20 @@ export function DniCapture({ tipo, currentUrl, onConfirm, disabled }: Props) {
         )}
 
         {/* ── done ───────────────────────────────────────────── */}
-        {stage === "done" && displayUrl && (
+        {stage === "done" && (displayUrl || currentUrl) && (
           <div>
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={displayUrl}
-              alt={label}
-              className="w-full max-h-48 object-contain border border-[#e8e8e4] bg-[#f7f7f6] mb-3"
-            />
+            {displayUrl ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={displayUrl}
+                alt={label}
+                className="w-full max-h-48 object-contain border border-[#e8e8e4] bg-[#f7f7f6] mb-3"
+              />
+            ) : (
+              <p className="flex items-center gap-2 px-3 py-3 mb-3 bg-green-50 border border-green-200 text-[12px] font-semibold text-green-800">
+                <Check size={14} /> Foto cargada correctamente
+              </p>
+            )}
             <button
               type="button"
               onClick={handleRetake}

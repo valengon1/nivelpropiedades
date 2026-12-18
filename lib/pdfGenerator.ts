@@ -1,12 +1,14 @@
 import type { Solicitud, FichaPersona } from "@/types/solicitud";
 import { ESTADO_CIVIL_LABELS } from "@/types/solicitud";
-import { formatFecha } from "./solicitudes";
+import { formatFecha, urlFirmada } from "./solicitudes";
 
 // ── Utilidades ────────────────────────────────────────────────
 
 async function fetchImageAsDataUrl(url: string): Promise<string | null> {
   try {
-    const res = await fetch(url);
+    if (url.startsWith("data:")) return url;
+    // Los documentos están en un bucket privado: el panel usa un enlace firmado.
+    const res = await fetch(await urlFirmada(url));
     if (!res.ok) return null;
     const blob = await res.blob();
     return await new Promise<string>((resolve, reject) => {
@@ -32,7 +34,9 @@ function val(v: string | null | undefined): string {
 
 export async function generateSolicitudPdf(
   solicitud: Solicitud,
-  fichas: FichaPersona[]
+  fichas: FichaPersona[],
+  /** URL guardada → imagen local (data URL), p. ej. las fotos recién sacadas en el formulario. */
+  imagenesLocales?: Record<string, string>
 ): Promise<Blob> {
   const { default: jsPDF } = await import("jspdf");
 
@@ -314,15 +318,16 @@ export async function generateSolicitudPdf(
       y += 5;
     }
     y += 4;
+    }
 
-    // ── Documentación DNI ────────────────────────
+    // ── Documentación DNI (inquilinos y propietarios) ──
     y = checkPageBreak(y, 80);
     y = sectionHeader(y, "Documentación — DNI");
     y += 4;
 
     const dniImages = await Promise.all([
-      ficha.dni_frente_url ? fetchImageAsDataUrl(ficha.dni_frente_url) : null,
-      ficha.dni_dorso_url ? fetchImageAsDataUrl(ficha.dni_dorso_url) : null,
+      ficha.dni_frente_url ? fetchImageAsDataUrl(imagenesLocales?.[ficha.dni_frente_url] || ficha.dni_frente_url) : null,
+      ficha.dni_dorso_url ? fetchImageAsDataUrl(imagenesLocales?.[ficha.dni_dorso_url] || ficha.dni_dorso_url) : null,
     ]);
 
     const [frenteData, dorsoData] = dniImages;
@@ -363,7 +368,6 @@ export async function generateSolicitudPdf(
     }
 
     y += imgH + 6;
-    }
 
     // Footer por página
     const fY = pageH - margin - 5;

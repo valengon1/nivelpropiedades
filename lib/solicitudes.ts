@@ -56,10 +56,11 @@ const FICHA_CAMPOS: (keyof FichaPersona)[] = [
   "dni_frente_url", "dni_dorso_url",
 ];
 
+// El formulario de propietarios no envía datos laborales ni habitacionales
+// (sí las fotos del DNI).
 const CAMPOS_LABORALES: (keyof FichaPersona)[] = [
   "trabaja", "empresa", "cargo", "dom_laboral", "tel_laboral",
   "alquila", "alquila_mediante", "nombre_inmobiliaria", "nombre_propietario",
-  "dni_frente_url", "dni_dorso_url",
 ];
 
 function fichaPayload(ficha: Partial<FichaPersona>, tipo: SolicitudTipo): Record<string, unknown> {
@@ -199,14 +200,36 @@ export async function setSolicitudDesvinculada(id: number, desvinculada: boolean
   if (error) throw error;
 }
 
-export async function deleteSolicitud(id: number): Promise<void> {
+/**
+ * Elimina una solicitud (inquilino o propietario, en cualquier estado): el
+ * enlace deja de funcionar y se borran sus fichas, fotos y PDF. Los
+ * propietarios del registro general no se tocan, y tampoco las fotos del DNI
+ * que forman parte de su ficha.
+ */
+export async function deleteSolicitud(id: number, adminEmail?: string): Promise<void> {
+  await borrarArchivosSolicitud(id);
+  const { error } = await supabase.rpc("solicitud_eliminar", { p_id: id, p_admin_email: adminEmail || null });
+  if (error) throw error;
+}
+
+/**
+ * Elimina una propiedad con todas sus solicitudes (inquilinos y propietarios).
+ * Los propietarios se desvinculan pero siguen en el registro general.
+ */
+export async function eliminarInmuebleCompleto(inmuebleId: number, solicitudIds: number[], adminEmail?: string): Promise<void> {
+  for (const id of solicitudIds) await borrarArchivosSolicitud(id);
+  const { error } = await supabase.rpc("inmueble_eliminar", { p_id: inmuebleId, p_admin_email: adminEmail || null });
+  if (error) throw error;
+}
+
+async function borrarArchivosSolicitud(id: number): Promise<void> {
   try {
-    await deleteStorageFolder(`solicitud-${id}`);
+    const { data } = await supabase.rpc("solicitud_archivos_protegidos", { p_id: id });
+    const protegidos = new Set(((data as string[] | null) || []).map(rutaDeUrl).filter(Boolean));
+    await deleteStorageFolder(`solicitud-${id}`, protegidos as Set<string>);
   } catch {
     // Si falla el borrado de storage, continuar con el borrado de la DB
   }
-  const { error } = await supabase.from("solicitudes").delete().eq("id", id);
-  if (error) throw error;
 }
 
 export async function getFichasPersonas(solicitudId: number): Promise<FichaPersona[]> {
@@ -268,7 +291,7 @@ export async function updateFichaPersonaAdmin(ficha: FichaPersona): Promise<Fich
   return mapDbFicha(data as Record<string, unknown>);
 }
 
-async function deleteStorageFolder(folder: string): Promise<void> {
+async function deleteStorageFolder(folder: string, conservar: Set<string> = new Set()): Promise<void> {
   const { data } = await supabase.storage.from(BUCKET).list(folder);
   if (!data || data.length === 0) return;
   const paths: string[] = [];
@@ -281,7 +304,45 @@ async function deleteStorageFolder(folder: string): Promise<void> {
       (sub || []).forEach((s) => paths.push(`${folder}/${f.name}/${s.name}`));
     }
   }
-  if (paths.length) await supabase.storage.from(BUCKET).remove(paths);
+  const borrar = paths.filter((p) => !conservar.has(p));
+  if (borrar.length) await supabase.storage.from(BUCKET).remove(borrar);
+}
+
+// ── Acceso a documentos (bucket privado) ──────────────────────
+// En la base se guarda la URL "pública" del archivo como identificador, pero
+// el bucket es privado: para verlo, el panel pide un enlace firmado temporal.
+
+const MARCA_BUCKET = `/storage/v1/object/public/${BUCKET}/`;
+
+/** Ruta dentro del bucket a partir de la URL guardada ("" si no es del bucket). */
+export function rutaDeUrl(url: string): string {
+  const i = url ? url.indexOf(MARCA_BUCKET) : -1;
+  if (i < 0) return "";
+  return decodeURIComponent(url.slice(i + MARCA_BUCKET.length).split("?")[0]);
+}
+
+/**
+ * Enlace temporal (1 hora) para ver un documento desde el panel. Si la URL no
+ * es del bucket de solicitudes (o no hay sesión) se devuelve tal cual.
+ */
+export async function urlFirmada(url: string): Promise<string> {
+  const ruta = rutaDeUrl(url);
+  if (!ruta) return url;
+  const { data, error } = await supabase.storage.from(BUCKET).createSignedUrl(ruta, 3600);
+  if (error || !data?.signedUrl) return url;
+  return data.signedUrl;
+}
+
+/** Varias URLs de una vez (devuelve un mapa URL guardada → enlace firmado). */
+export async function urlsFirmadas(urls: string[]): Promise<Record<string, string>> {
+  const out: Record<string, string> = {};
+  const rutas = Array.from(new Set(urls.filter(Boolean)));
+  const conRuta = rutas.filter((u) => rutaDeUrl(u));
+  rutas.filter((u) => !rutaDeUrl(u)).forEach((u) => { out[u] = u; });
+  if (!conRuta.length) return out;
+  const { data } = await supabase.storage.from(BUCKET).createSignedUrls(conRuta.map(rutaDeUrl), 3600);
+  conRuta.forEach((u, i) => { out[u] = data?.[i]?.signedUrl || u; });
+  return out;
 }
 
 // ── Audit log ─────────────────────────────────────────────────

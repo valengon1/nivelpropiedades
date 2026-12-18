@@ -299,8 +299,13 @@ export function StepHabitacional({ ficha, onChange }: { ficha: FichaPersona; onC
 }
 
 export function StepDocumentacion({
-  ficha, onUpload, uploading,
-}: { ficha: FichaPersona; onUpload: (tipo: "frente" | "dorso", blob: Blob, preview: string) => void; uploading: Record<string, boolean> }) {
+  ficha, onUpload, uploading, previews,
+}: {
+  ficha: FichaPersona;
+  onUpload: (tipo: "frente" | "dorso", blob: Blob, preview: string) => void;
+  uploading: Record<string, boolean>;
+  previews?: Record<string, string>;
+}) {
   return (
     <div>
       <div className="mb-4 px-4 py-3 bg-amber-50 border border-amber-200 rounded-sm flex gap-3 items-start">
@@ -314,6 +319,7 @@ export function StepDocumentacion({
           <DniCapture
             tipo="frente"
             currentUrl={ficha.dni_frente_url}
+            localPreview={previews?.[ficha.dni_frente_url]}
             onConfirm={(blob, preview) => onUpload("frente", blob, preview)}
             disabled={uploading["frente"]}
           />
@@ -327,6 +333,7 @@ export function StepDocumentacion({
           <DniCapture
             tipo="dorso"
             currentUrl={ficha.dni_dorso_url}
+            localPreview={previews?.[ficha.dni_dorso_url]}
             onConfirm={(blob, preview) => onUpload("dorso", blob, preview)}
             disabled={uploading["dorso"]}
           />
@@ -341,7 +348,14 @@ export function StepDocumentacion({
   );
 }
 
-export function StepRevision({ ficha, tipo = "inquilino" }: { ficha: FichaPersona; tipo?: SolicitudTipo }) {
+export function StepRevision({
+  ficha, tipo = "inquilino", previews,
+}: {
+  ficha: FichaPersona;
+  tipo?: SolicitudTipo;
+  /** URL guardada → imagen local (las fotos guardadas no son públicas). */
+  previews?: Record<string, string>;
+}) {
   const row = (label: string, value: string) => (
     <div className="flex gap-3 py-2 border-b border-[#f0f0ec] last:border-0">
       <span className="text-[11px] font-bold text-[#a3a3a3] w-36 flex-shrink-0">{label}</span>
@@ -385,6 +399,7 @@ export function StepRevision({ ficha, tipo = "inquilino" }: { ficha: FichaPerson
         {row("¿Alquila?", ficha.alquila === null ? "-" : ficha.alquila ? "Sí" : "No")}
         {ficha.alquila && row("Mediante", ficha.alquila_mediante === "inmobiliaria" ? `Inmobiliaria: ${ficha.nombre_inmobiliaria}` : `Propietario: ${ficha.nombre_propietario}`)}
       </SectionCard>
+      </>}
       <SectionCard title="Documentación">
         <div className="grid grid-cols-2 gap-4">
           {["frente", "dorso"].map((lado) => {
@@ -396,8 +411,10 @@ export function StepRevision({ ficha, tipo = "inquilino" }: { ficha: FichaPerson
                 </p>
                 {url ? (
                   <div className="flex items-center gap-2">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={url} alt={`DNI ${lado}`} className="h-16 object-contain border border-[#e8e8e4]" />
+                    {previews?.[url] && (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={previews[url]} alt={`DNI ${lado}`} className="h-16 object-contain border border-[#e8e8e4]" />
+                    )}
                     <span className="text-green-700 font-semibold text-[11px]">✓ Cargado</span>
                   </div>
                 ) : (
@@ -408,7 +425,6 @@ export function StepRevision({ ficha, tipo = "inquilino" }: { ficha: FichaPerson
           })}
         </div>
       </SectionCard>
-      </>}
     </div>
   );
 }

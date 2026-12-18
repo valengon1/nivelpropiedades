@@ -1,10 +1,11 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { AlertTriangle, CheckCircle, ChevronRight, Loader2, Plus, User, Users, XCircle } from "lucide-react";
+import { AlertTriangle, CheckCircle, ChevronRight, Link2, Loader2, Pencil, User, Users, XCircle } from "lucide-react";
 import { propietarioCoincide, propietarioNombre } from "@/types/propietario";
 import { useGestion } from "@/components/solicitudes/admin/GestionContext";
-import { EmptyState, EstadoBadge, SearchInput, StatCard, btnPrimary } from "@/components/solicitudes/admin/ui";
+import { EmptyState, EstadoBadge, SearchInput, StatCard, btnPrimary, btnSecondary } from "@/components/solicitudes/admin/ui";
+import { NuevaSolicitudWizard } from "@/components/solicitudes/admin/NuevaSolicitudWizard";
 import { PropietarioFicha } from "./PropietarioFicha";
 import { PropietarioForm } from "./PropietarioForm";
 
@@ -14,10 +15,11 @@ import { PropietarioForm } from "./PropietarioForm";
 type Filtro = "todos" | "completos" | "pendientes";
 
 export function AdminPropietarios() {
-  const { propietarios, vinculos, loading, loadError, reload, nav, abrirPropietario, notify } = useGestion();
+  const { propietarios, vinculos, loading, loadError, reload, nav, abrirPropietario, abrirInmueble, notify } = useGestion();
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<Filtro>("todos");
   const [nuevo, setNuevo] = useState(false);
+  const [solicitar, setSolicitar] = useState(false);
 
   const cantProps = useMemo(() => {
     const m = new Map<number, number>();
@@ -61,7 +63,8 @@ export function AdminPropietarios() {
             </button>
           ))}
         </div>
-        <button onClick={() => setNuevo(true)} className={btnPrimary}><Plus size={14} /> Nuevo propietario</button>
+        <button onClick={() => setSolicitar(true)} className={btnPrimary}><Link2 size={14} /> Solicitar datos a un propietario</button>
+        <button onClick={() => setNuevo(true)} className={btnSecondary} title="Cargar los datos vos mismo, sin enviar un enlace"><Pencil size={13} /> Cargar manualmente</button>
       </div>
 
       {loading ? (
@@ -106,6 +109,13 @@ export function AdminPropietarios() {
         </div>
       )}
 
+      {solicitar && (
+        <NuevaSolicitudWizard
+          solo="propietario"
+          onClose={() => setSolicitar(false)}
+          onDone={(id) => { setSolicitar(false); abrirInmueble(id); }}
+        />
+      )}
       {nuevo && (
         <PropietarioForm
           onClose={() => setNuevo(false)}

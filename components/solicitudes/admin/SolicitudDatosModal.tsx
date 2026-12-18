@@ -4,12 +4,12 @@ import { useEffect, useState } from "react";
 import { Download, FileText, Loader2, Pencil, User } from "lucide-react";
 import type { Solicitud, FichaPersona } from "@/types/solicitud";
 import { ESTADO_CIVIL_LABELS } from "@/types/solicitud";
-import { getFichasPersonas, updateFichaPersonaAdmin, errorMessage, formatFecha, logAudit } from "@/lib/solicitudes";
+import { getFichasPersonas, updateFichaPersonaAdmin, errorMessage, formatFecha, logAudit, urlFirmada } from "@/lib/solicitudes";
 import { validatePersonal, validateDomicilio } from "@/lib/fichaValidation";
 import { generateSolicitudPdf } from "@/lib/pdfGenerator";
 import { StepPersonal, StepDomicilio, StepLaboral, StepHabitacional } from "../FichaSteps";
 import { useGestion } from "./GestionContext";
-import { Modal, TipoBadge, btnPrimary, btnSecondary, btnSm } from "./ui";
+import { FotosDni, Modal, TipoBadge, btnPrimary, btnSecondary, btnSm } from "./ui";
 
 /**
  * Consulta (y edición) de los datos enviados en una solicitud: fichas de cada
@@ -61,12 +61,12 @@ export function SolicitudDatosModal({ sol, onClose }: { sol: Solicitud; onClose:
         const nombre = `${f.nombre}-${f.apellido}`.replace(/\s+/g, "_");
         for (const [lado, u] of [["frente", f.dni_frente_url], ["dorso", f.dni_dorso_url]] as const) {
           if (!u) continue;
-          const res = await fetch(u);
+          const res = await fetch(await urlFirmada(u));
           if (res.ok) zip.file(`${nombre}-DNI-${lado}.jpg`, await res.arrayBuffer());
         }
       }
       if (sol.pdf_url) {
-        const res = await fetch(sol.pdf_url);
+        const res = await fetch(await urlFirmada(sol.pdf_url));
         if (res.ok) zip.file(`Solicitud-${sol.id}-original.pdf`, await res.arrayBuffer());
       }
       zip.file(`Solicitud-${sol.id}.pdf`, await generateSolicitudPdf(sol, fichas));
@@ -81,6 +81,14 @@ export function SolicitudDatosModal({ sol, onClose }: { sol: Solicitud; onClose:
       notify("No se pudo generar el ZIP");
     }
     setZipping(false);
+  };
+
+  // El bucket es privado: se abre un enlace firmado temporal.
+  const verPdfOriginal = async () => {
+    if (!sol.pdf_url) return;
+    const w = window.open("", "_blank");
+    const url = await urlFirmada(sol.pdf_url);
+    if (w) w.location.href = url; else window.location.href = url;
   };
 
   if (editando) {
@@ -132,17 +140,17 @@ export function SolicitudDatosModal({ sol, onClose }: { sol: Solicitud; onClose:
 
       <div className="flex flex-wrap gap-2 mb-5">
         {sol.pdf_url && (
-          <a href={sol.pdf_url} target="_blank" rel="noopener noreferrer"
+          <button onClick={verPdfOriginal}
             className="h-8 px-4 flex items-center gap-2 bg-[#0a0a0a] text-white text-[10px] font-bold uppercase tracking-wide hover:bg-[#1a1a1a] transition-colors">
             <FileText size={12} /> Ver PDF original
-          </a>
+          </button>
         )}
         <button onClick={downloadPdf} disabled={generatingPdf || !fichas?.length}
           className="h-8 px-4 flex items-center gap-2 border border-[#e5e5e5] text-[10px] font-semibold uppercase tracking-wide text-[#6b6b6b] hover:border-[#0a0a0a] hover:text-[#0a0a0a] transition-colors disabled:opacity-40">
           {generatingPdf ? <Loader2 size={12} className="animate-spin" /> : <Download size={12} />}
           Descargar PDF
         </button>
-        {!esPropietario && !!fichas?.length && (
+        {!!fichas?.length && (
           <button onClick={downloadZip} disabled={zipping}
             className="h-8 px-4 flex items-center gap-2 border border-[#e5e5e5] text-[10px] font-semibold uppercase tracking-wide text-[#6b6b6b] hover:border-[#0a0a0a] hover:text-[#0a0a0a] transition-colors disabled:opacity-40">
             {zipping ? <Loader2 size={12} className="animate-spin" /> : <Download size={12} />}
@@ -197,14 +205,8 @@ export function SolicitudDatosModal({ sol, onClose }: { sol: Solicitud; onClose:
             ))}
           </div>
           {(f.dni_frente_url || f.dni_dorso_url) && (
-            <div className="px-4 pb-4 flex gap-4 flex-wrap">
-              {([["DNI Frente", f.dni_frente_url], ["DNI Dorso", f.dni_dorso_url]] as const).map(([label, u]) => u && (
-                <a key={label} href={u} target="_blank" rel="noopener noreferrer">
-                  <p className="text-[9px] font-bold uppercase tracking-wide text-[#a3a3a3] mb-1">{label}</p>
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={u} alt={label} className="h-20 object-contain border border-[#e5e5e5]" />
-                </a>
-              ))}
+            <div className="px-4 pb-4">
+              <FotosDni frente={f.dni_frente_url} dorso={f.dni_dorso_url} />
             </div>
           )}
         </div>

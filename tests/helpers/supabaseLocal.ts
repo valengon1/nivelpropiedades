@@ -17,6 +17,8 @@ import type { Page, Route } from "@playwright/test";
 export const DB = process.env.GESTION_DB || "";
 const SUPABASE_HOST = "mclnbxiwmoilpjczuwpy.supabase.co";
 export const ADMIN_TOKEN = "token-admin-e2e-local";
+// Imagen PNG de 1×1 px para las descargas simuladas de Storage.
+const PNG_1PX = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=", "base64");
 
 export class SqlError extends Error {}
 
@@ -151,10 +153,59 @@ export async function useLocalSupabase(page: Page, opts: { admin?: boolean } = {
     try {
       if (url.pathname.startsWith("/auth/v1/")) return json(200, {});
       if (url.pathname.startsWith("/storage/v1/object/")) {
+        const sub = decodeURIComponent(url.pathname.replace(/^\/storage\/v1\/object\//, ""));
+        const body = req.postData() ? (() => { try { return JSON.parse(req.postData()!); } catch { return null; } })() : null;
+
+        // Enlaces firmados: el rol debe poder leer el objeto (política SELECT).
+        if (sub.startsWith("sign/") && req.method() === "POST") {
+          const [, bucket, ...rest] = sub.split("/");
+          const firmar = (name: string) => {
+            const n = sqlJson(`SELECT count(*) FROM storage.objects WHERE bucket_id = ${lit(bucket)} AND name = ${lit(name)}`, role) as number;
+            return n > 0 ? `/object/sign/${bucket}/${name}?token=e2e` : null;
+          };
+          if (rest.length === 0) {
+            const paths = ((body?.paths as string[]) || []);
+            return json(200, paths.map((p) => {
+              const u = firmar(p);
+              return { path: p, signedURL: u, error: u ? null : "Object not found" };
+            }));
+          }
+          const u = firmar(rest.join("/"));
+          return u ? json(200, { signedURL: u }) : json(400, { statusCode: "404", error: "not_found", message: "Object not found" });
+        }
+        // Descarga: firmada → imagen de prueba; pública → sólo si el bucket es público.
+        if (req.method() === "GET") {
+          const [modo, bucket] = sub.split("/");
+          const publico = sqlJson(`SELECT to_json(coalesce(bool_or(public), false)) FROM storage.buckets WHERE id = ${lit(bucket || "")}`, "authenticated") as boolean;
+          if (modo === "sign" || (modo === "public" && publico)) {
+            return route.fulfill({ status: 200, contentType: "image/png", headers: { "access-control-allow-origin": "*" }, body: PNG_1PX });
+          }
+          return json(400, { statusCode: "404", error: "not_found", message: "Bucket not found" });
+        }
+        // Listado de una carpeta (como la API de Storage: subcarpetas con id null).
+        if (sub.startsWith("list/")) {
+          const bucket = sub.split("/")[1];
+          const prefix = String(body?.prefix || "").replace(/\/$/, "");
+          const names = (sqlJson(`SELECT coalesce(json_agg(name), '[]') FROM storage.objects WHERE bucket_id = ${lit(bucket)} AND name LIKE ${lit(prefix + "/%")}`, role) as string[]) || [];
+          const vistos = new Map<string, { name: string; id: string | null }>();
+          names.forEach((n) => {
+            const resto = n.slice(prefix.length + 1);
+            const [primero, ...mas] = resto.split("/");
+            vistos.set(primero, { name: primero, id: mas.length ? null : "obj" });
+          });
+          return json(200, Array.from(vistos.values()));
+        }
+        // Borrado (remove): la política real decide.
+        if (req.method() === "DELETE") {
+          const bucket = sub.split("/")[0];
+          const prefixes = ((body?.prefixes as string[]) || []);
+          prefixes.forEach((p) => sql(`DELETE FROM storage.objects WHERE bucket_id = ${lit(bucket)} AND name = ${lit(p)}`, role));
+          return json(200, prefixes.map((p) => ({ name: p })));
+        }
         // Subida de archivos: se valida con la política real de storage.objects.
-        const path = decodeURIComponent(url.pathname.replace(/^\/storage\/v1\/object\/(public\/)?/, ""));
-        const [bucket, ...rest] = path.split("/");
         if (req.method() === "POST") {
+          const path = sub.replace(/^public\//, "");
+          const [bucket, ...rest] = path.split("/");
           sql(`INSERT INTO storage.objects (bucket_id, name) VALUES (${lit(bucket)}, ${lit(rest.join("/"))})`, role);
           return json(200, { Key: path, Id: "00000000-0000-0000-0000-000000000000" });
         }

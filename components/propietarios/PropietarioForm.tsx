@@ -11,8 +11,9 @@ import { useGestion } from "@/components/solicitudes/admin/GestionContext";
 import { Modal, btnPrimary, btnSecondary, labelAdmin } from "@/components/solicitudes/admin/ui";
 
 function toInput(p: Propietario): PropietarioInput {
-  const { id, datos_completos, created_at, updated_at, ...rest } = p;
-  void id; void datos_completos; void created_at; void updated_at;
+  // Las fotos del DNI no se editan acá: las carga el propietario desde su enlace.
+  const { id, datos_completos, created_at, updated_at, dni_frente_url, dni_dorso_url, ...rest } = p;
+  void id; void datos_completos; void created_at; void updated_at; void dni_frente_url; void dni_dorso_url;
   return rest;
 }
 

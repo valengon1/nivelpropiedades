@@ -1,3 +1,4 @@
+import path from "node:path";
 import { test, expect, type Page } from "@playwright/test";
 import { DB, sql, sqlJson, useLocalSupabase } from "./helpers/supabaseLocal";
 
@@ -9,7 +10,7 @@ test.skip(!DB, "Requiere GESTION_DB (base Postgres local). Ver tests/fixtures/RE
 test.describe.configure({ mode: "serial" });
 
 const RUN = Date.now().toString().slice(-6);
-const dniBase = Number(RUN) * 10; // DNI únicos por corrida (7-8 dígitos)
+const dniBase = 10_000_000 + Number(RUN) * 10; // DNI únicos por corrida (siempre 8 dígitos)
 
 function nuevoLote(direccion: string, piso: string, depto: string, inquilinos: object[], nuevos: object[], existentes: object[] = []) {
   const inm = sqlJson<{ id: number }>(`SELECT to_json(inmueble_obtener_o_crear('${direccion}', '${piso}', '${depto}'))`, "authenticated");
@@ -32,6 +33,33 @@ async function completarDatosPersonales(page: Page, d: { nombre: string; apellid
   await page.getByRole("button", { name: /Siguiente/ }).click();
 }
 
+const DNI_IMG = path.join(__dirname, "fixtures", "dni-prueba.jpg");
+const URL_DNI = (sol: number, lado: string) => `https://x/storage/v1/object/public/solicitudes-docs/solicitud-${sol}/persona-1/${lado}-1.jpg`;
+
+/** Carga una foto del DNI con el mismo componente que usan los inquilinos. */
+async function cargarFotoDni(page: Page, lado: "Frente" | "Dorso") {
+  const bloque = page.locator("div.border.bg-white.overflow-hidden", { hasText: `DNI ${lado}` });
+  await bloque.locator('input[type="file"]').setInputFiles(DNI_IMG);
+  // Sin detección automática de bordes (OpenCV bloqueado en el test) aparece el recorte manual.
+  const sinCorregir = bloque.getByRole("button", { name: /Usar sin corregir/ });
+  const confirmar = bloque.getByRole("button", { name: /Confirmar documento/ });
+  await expect(sinCorregir.or(confirmar)).toBeVisible({ timeout: 15_000 });
+  if (await sinCorregir.isVisible()) await sinCorregir.click();
+  await confirmar.click();
+  await expect(bloque.getByRole("button", { name: /Cambiar foto/ })).toBeVisible({ timeout: 15_000 });
+}
+
+/** Completa como anon (vía las funciones públicas) el formulario de un propietario. */
+function completarPropietarioPorSql(sol: { id: number; token: string }, d: { nombre: string; apellido: string; dni: string }) {
+  const datos = {
+    nombre: d.nombre, apellido: d.apellido, dni: d.dni, cuit_cuil: `20-${d.dni}-1`, fecha_nacimiento: "1970-01-01",
+    estado_civil: "soltero", dom_calle: "Mitre", dom_numero: "1", dom_localidad: "Morón", dom_provincia: "Buenos Aires",
+    dom_cp: "1708", telefono_particular: "011 1", celular: "11 1", email: "x@mail.com",
+    dni_frente_url: URL_DNI(sol.id, "frente"), dni_dorso_url: URL_DNI(sol.id, "dorso"), completada: true,
+  };
+  sql(`SELECT ficha_guardar(${sol.id}, '${sol.token}', 1, '${JSON.stringify(datos)}'); SELECT ficha_finalizar(${sol.id}, '${sol.token}')`, "anon");
+}
+
 async function completarDomicilio(page: Page) {
   await expect(page.getByRole("heading", { name: "Domicilio", exact: true })).toBeVisible();
   await page.getByPlaceholder("Av. Álvarez Thomas", { exact: true }).fill("Cabildo");
@@ -45,11 +73,13 @@ async function completarDomicilio(page: Page) {
 }
 
 test.describe("Formulario público", () => {
-  test.beforeEach(({}, testInfo) => {
+  test.beforeEach(async ({ page }, testInfo) => {
     test.skip(testInfo.project.name.includes("iPhone"), "Los inputs de WebKit móvil se prueban en tests/mobile.spec.ts");
+    // Sin OpenCV (CDN externo): el componente cae al recorte manual.
+    await page.route("https://docs.opencv.org/**", (r) => r.abort());
   });
 
-  test("propietario nuevo: completa sólo datos personales y domicilio, y queda registrado y vinculado", async ({ page }, testInfo) => {
+  test("propietario nuevo: datos personales, domicilio y DNI (frente y dorso); queda registrado y vinculado", async ({ page }, testInfo) => {
     const dni = String(dniBase + testInfo.workerIndex + (testInfo.project.name.includes("Android") ? 1 : 0));
     const { inmuebleId, sols } = nuevoLote(`E2E Libertador ${RUN}`, "3", "B", [], [{ nombre_ref: "Dueño E2E" }]);
     const s = sols[0];
@@ -58,17 +88,29 @@ test.describe("Formulario público", () => {
 
     await expect(page.getByRole("heading", { name: "Ficha de Datos del Propietario" })).toBeVisible();
     await expect(page.getByText(`E2E Libertador ${RUN} · Piso 3 · Depto B`)).toBeVisible();
+    await expect(page.getByText(/DNI \(frente y dorso\)/)).toBeVisible();
     await page.getByRole("button", { name: "Comenzar" }).click();
 
-    await expect(page.getByText("Paso 1 de 3")).toBeVisible();
+    await expect(page.getByText("Paso 1 de 4")).toBeVisible();
     await completarDatosPersonales(page, { nombre: "Roberto", apellido: "Martínez", dni });
     await completarDomicilio(page);
 
-    // Después del domicilio termina: no hay datos laborales ni documentación.
+    // Documentación: el mismo componente de carga que los inquilinos (cámara o archivo/galería).
+    await expect(page.getByRole("heading", { name: "Documentación", exact: true })).toBeVisible();
+    await expect(page.getByText("Paso 3 de 4")).toBeVisible();
+    await expect(page.getByRole("button", { name: /Tomar foto/ })).toHaveCount(2);
+    await page.getByRole("button", { name: /Siguiente/ }).click();
+    await expect(page.getByText("El DNI Frente es obligatorio")).toBeVisible();
+    await cargarFotoDni(page, "Frente");
+    await cargarFotoDni(page, "Dorso");
+    await page.getByRole("button", { name: /Siguiente/ }).click();
+
+    // Revisión: sin datos laborales ni habitacionales.
     await expect(page.getByRole("heading", { name: "Revisión", exact: true })).toBeVisible();
-    await expect(page.getByText("Paso 3 de 3")).toBeVisible();
-    await expect(page.getByText("Datos laborales")).toHaveCount(0);
+    await expect(page.getByText("Paso 4 de 4")).toBeVisible();
     await expect(page.getByText("Laboral", { exact: true })).toHaveCount(0);
+    await expect(page.getByText("Habitacional", { exact: true })).toHaveCount(0);
+    await expect(page.getByText("✓ Cargado")).toHaveCount(2);
     await page.getByRole("button", { name: /Confirmar y enviar/ }).click();
 
     await expect(page.getByRole("heading", { name: "Declaración final" })).toBeVisible();
@@ -76,12 +118,15 @@ test.describe("Formulario público", () => {
     await page.getByRole("button", { name: "Finalizar solicitud" }).click();
     await expect(page.getByRole("heading", { name: "¡Solicitud enviada con éxito!" })).toBeVisible({ timeout: 20_000 });
 
-    const prop = sqlJson<{ id: number; datos_completos: boolean; celular: string }>(
+    const prop = sqlJson<{ id: number; datos_completos: boolean; dni_frente_url: string; dni_dorso_url: string }>(
       `SELECT to_json(p) FROM propietarios p WHERE dni_normalizado = '${dni}'`);
     expect(prop.datos_completos).toBe(true);
+    expect(prop.dni_frente_url).toContain(`/solicitudes-docs/solicitud-${s.id}/persona-1/frente-`);
+    expect(prop.dni_dorso_url).toContain(`/solicitudes-docs/solicitud-${s.id}/persona-1/dorso-`);
+    expect(sql(`SELECT count(*) FROM storage.objects WHERE name LIKE 'solicitud-${s.id}/persona-1/%'`)).toBe("2");
     expect(sql(`SELECT count(*) FROM inmueble_propietarios WHERE inmueble_id = ${inmuebleId} AND propietario_id = ${prop.id} AND desvinculado_at IS NULL`)).toBe("1");
     expect(sql(`SELECT estado || ',' || coalesce(propietario_id::text,'') FROM solicitudes WHERE id = ${s.id}`)).toBe(`completada,${prop.id}`);
-    expect(sql(`SELECT (trabaja IS NULL AND empresa IS NULL AND dni_frente_url IS NULL)::text FROM fichas_personas WHERE solicitud_id = ${s.id}`)).toBe("true");
+    expect(sql(`SELECT (trabaja IS NULL AND empresa IS NULL AND alquila IS NULL)::text FROM fichas_personas WHERE solicitud_id = ${s.id}`)).toBe("true");
     expect(sql(`SELECT (pdf_url LIKE '%/solicitudes-docs/solicitud-${s.id}/%')::text FROM solicitudes WHERE id = ${s.id}`)).toBe("true");
 
     // El enlace usado ya no expone datos.
@@ -126,15 +171,26 @@ test.describe("Panel de administración", () => {
 
   const dniExistente = String(dniBase + 7);
   let propExistenteId = 0;
+  const propSel = (page: Page) => page.locator("section", { has: page.getByRole("heading", { name: /Propietarios/ }) });
+  const inqSel = (page: Page) => page.locator("section", { has: page.getByRole("heading", { name: /Inquilinos/ }) });
 
-  test("asistente: propiedad nueva + 2 inquilinos + propietario existente + propietario nuevo", async ({ page }) => {
-    // Propietario ya registrado (con datos completos) y vinculado a otra propiedad.
+  async function abrirPropiedad(page: Page, direccion: string) {
+    await page.goto("/admin");
+    await page.getByRole("button", { name: "Solicitudes de datos" }).click();
+    await page.getByPlaceholder(/Buscar por dirección/).fill(direccion);
+    await page.getByRole("button", { name: new RegExp(direccion) }).first().click();
+    await expect(page.getByRole("heading", { name: direccion, level: 2 })).toBeVisible();
+  }
+
+  test("nueva solicitud en una pantalla: dirección + nombre + cantidad, con propietario nuevo y existente", async ({ page }) => {
+    // Propietario ya registrado (datos y DNI completos) y vinculado a otra propiedad.
     propExistenteId = Number(sql(`
       WITH p AS (INSERT INTO propietarios (nombre, apellido, dni, cuit_cuil, fecha_nacimiento, estado_civil, dom_calle, dom_numero,
-        dom_localidad, dom_provincia, dom_cp, telefono_particular, celular, email)
+        dom_localidad, dom_provincia, dom_cp, telefono_particular, celular, email, dni_frente_url, dni_dorso_url)
         VALUES ('Ana', 'Existente${RUN}', '${dniExistente}', '27-1-1', '1980-01-01', 'soltero', 'Mitre', '1', 'Morón', 'Buenos Aires',
-        '1708', '011 1111-1111', '11 1111-1111', 'ana@mail.com') RETURNING id)
+        '1708', '011 1111-1111', '11 1111-1111', 'ana@mail.com', '${URL_DNI(0, "frente")}', '${URL_DNI(0, "dorso")}') RETURNING id)
       SELECT id FROM p`, "authenticated"));
+    sql(`INSERT INTO storage.objects (bucket_id, name) VALUES ('solicitudes-docs', 'solicitud-0/persona-1/frente-1.jpg'), ('solicitudes-docs', 'solicitud-0/persona-1/dorso-1.jpg')`);
     const primera = sqlJson<{ id: number }>(`SELECT to_json(inmueble_obtener_o_crear('E2E Primera ${RUN}'))`, "authenticated");
     sql(`INSERT INTO inmueble_propietarios (inmueble_id, propietario_id, origen) VALUES (${primera.id}, ${propExistenteId}, 'manual')`, "authenticated");
 
@@ -143,63 +199,122 @@ test.describe("Panel de administración", () => {
     await page.getByRole("button", { name: "Solicitudes de datos" }).click();
     await page.getByRole("button", { name: /Generar nueva solicitud/ }).click();
 
+    // Todo en una sola pantalla
     const dialog = page.getByRole("dialog");
-    await dialog.getByRole("button", { name: /Nueva dirección/ }).click();
     await dialog.getByLabel(/Dirección \(calle/).fill(`E2E Segunda ${RUN}`);
     await dialog.getByLabel(/Piso/).fill("2");
     await dialog.getByLabel(/Depto/).fill("C");
-    await dialog.getByRole("button", { name: /Siguiente/ }).click();
-
+    await dialog.getByLabel(/Nombre de referencia/).fill("Familia Pérez");
     await dialog.getByRole("button", { name: "2", exact: true }).click();
-    await dialog.getByLabel("Referencia del inquilino 1").fill("Inquilino Uno");
-    await dialog.getByLabel("Referencia del inquilino 2").fill("Inquilino Dos");
-    await dialog.getByRole("button", { name: /Siguiente/ }).click();
+    await expect(dialog.getByText("Propietarios", { exact: true })).toBeVisible();
+    await expect(dialog.getByRole("button", { name: /Continuar sin propietario/ })).toHaveAttribute("aria-pressed", "true");
 
-    await dialog.getByRole("button", { name: "Existente", exact: true }).click();
+    await dialog.getByRole("button", { name: /Solicitar datos a un propietario nuevo/ }).click();
+    await dialog.getByLabel("Referencia del propietario nuevo 1").fill("Dueño nuevo");
+    await dialog.getByRole("button", { name: /Asignar propietario existente/ }).click();
     await dialog.getByPlaceholder(/Buscar por nombre, apellido o DNI/).fill(dniExistente);
     await dialog.getByRole("button", { name: new RegExp(`Ana Existente${RUN}`) }).click();
-    await dialog.getByRole("button", { name: "Listo" }).click();
-    await dialog.getByRole("button", { name: "+ Agregar nuevo propietario" }).click();
-    await dialog.getByLabel("Referencia del propietario nuevo 1").fill("Dueño nuevo");
-    await dialog.getByRole("button", { name: /Siguiente/ }).click();
+    await expect(dialog.getByText("Datos completos")).toBeVisible();
+    await dialog.getByRole("button", { name: "Generar 2 enlaces" }).click();
 
-    await expect(dialog.getByText(`E2E Segunda ${RUN} · Piso 2 · Depto C`)).toBeVisible();
-    await expect(dialog.getByText("Se generarán 3 enlaces individuales", { exact: false })).toBeVisible();
-    await dialog.getByRole("button", { name: /Generar enlaces/ }).click();
-
-    await expect(dialog.getByText("Solicitudes generadas")).toBeVisible();
-    await expect(dialog.getByRole("button", { name: /Copiar link/ })).toHaveCount(3);
-    await expect(dialog.getByText("Propietario existente vinculado")).toBeVisible();
+    // Enlaces independientes (inquilinos y propietario) para copiar y compartir
+    await expect(dialog.getByText("2 enlaces generados")).toBeVisible();
+    await expect(dialog.getByRole("button", { name: /Copiar link/ })).toHaveCount(2);
+    await expect(dialog.getByRole("link", { name: "WhatsApp" })).toHaveCount(2);
+    const links = await dialog.getByRole("link", { name: /Ver link/ }).evaluateAll((as) => as.map((a) => (a as HTMLAnchorElement).href));
+    expect(new Set(links).size).toBe(2);
+    await expect(dialog.getByText(`Ana Existente${RUN}`)).toBeVisible();
+    await expect(dialog.getByText("Vinculado", { exact: true })).toBeVisible();
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+    await dialog.getByRole("button", { name: /Copiar link/ }).first().click();
+    await expect(page.getByText("Link copiado al portapapeles")).toBeVisible();
     await dialog.getByRole("button", { name: /Ir a la propiedad/ }).click();
 
-    // Vista de la propiedad: secciones separadas
-    await expect(page.getByRole("heading", { name: `E2E Segunda ${RUN}` })).toBeVisible();
-    const props = page.locator("section", { has: page.getByRole("heading", { name: /Propietarios/ }) });
-    const inqs = page.locator("section", { has: page.getByRole("heading", { name: /Inquilinos/ }) });
-    await expect(props.getByText(`Ana Existente${RUN}`)).toBeVisible();
-    await expect(props.getByText("Propietario existente vinculado")).toBeVisible();
-    await expect(props.getByText("Dueño nuevo")).toBeVisible();
-    await expect(props.getByText("Pendiente de completar")).toBeVisible();
-    await expect(inqs.getByText("Inquilino Uno")).toBeVisible();
-    await expect(inqs.getByText("Inquilino Dos")).toBeVisible();
+    // Una sola ficha para la dirección, con propietarios e inquilinos
+    await expect(page.getByRole("heading", { name: `E2E Segunda ${RUN}`, level: 2 })).toBeVisible();
+    await expect(propSel(page).getByText(`Ana Existente${RUN}`)).toBeVisible();
+    await expect(propSel(page).getByText("Propietario existente vinculado")).toBeVisible();
+    await expect(propSel(page).getByText("Dueño nuevo")).toBeVisible();
+    await expect(propSel(page).getByText("Pendiente de completar")).toBeVisible();
+    await expect(inqSel(page).getByText("Familia Pérez")).toBeVisible();
 
     const inmId = Number(sql(`SELECT id FROM inmuebles WHERE direccion = 'E2E Segunda ${RUN}'`));
-    expect(sql(`SELECT count(*) FROM solicitudes WHERE inmueble_id = ${inmId}`)).toBe("3");
+    expect(sql(`SELECT count(*) FROM inmuebles WHERE direccion = 'E2E Segunda ${RUN}'`)).toBe("1");
+    expect(sql(`SELECT string_agg(tipo || ':' || cantidad_personas, ',' ORDER BY tipo) FROM solicitudes WHERE inmueble_id = ${inmId}`)).toBe("inquilino:2,propietario:1");
     expect(sql(`SELECT count(*) FROM solicitudes WHERE propietario_id = ${propExistenteId}`)).toBe("0"); // no se le pidieron datos de nuevo
-    expect(sql(`SELECT count(*) FROM propietarios WHERE dni_normalizado = '${dniExistente}'`)).toBe("1");
+
+    // El propietario nuevo completa su enlace → aparece en la misma ficha (sin duplicarla)
+    const solNuevo = sqlJson<{ id: number; token: string }>(`SELECT to_json(s) FROM solicitudes s WHERE inmueble_id = ${inmId} AND tipo = 'propietario'`);
+    completarPropietarioPorSql(solNuevo, { nombre: "Pedro", apellido: `Nuevo${RUN}`, dni: String(dniBase + 8) });
+    await abrirPropiedad(page, `E2E Segunda ${RUN}`);
+    await expect(propSel(page).getByText(`Pedro Nuevo${RUN}`)).toBeVisible();
+    expect(sql(`SELECT count(*) FROM inmuebles WHERE direccion = 'E2E Segunda ${RUN}'`)).toBe("1");
   });
 
-  test("registro de propietarios: buscar, ver sus propiedades, editar y desvincular", async ({ page }) => {
+  test("propiedad antigua: agregar un propietario nuevo por enlace y asignar uno registrado", async ({ page }) => {
+    // Propiedad "vieja": sólo tiene una solicitud de inquilinos creada antes del cambio.
+    const vieja = sqlJson<{ id: number; inmueble_id: number }>(
+      `WITH r AS (INSERT INTO solicitudes (direccion, cantidad_personas, nombre_ref) VALUES ('E2E Antigua ${RUN}', 1, 'Inquilino viejo') RETURNING *) SELECT to_json(r) FROM r`);
+    const antes = sql(`SELECT md5(string_agg(s::text, '|' ORDER BY id)) FROM solicitudes s WHERE tipo = 'inquilino' AND inmueble_id = ${vieja.inmueble_id}`);
+
+    await useLocalSupabase(page, { admin: true });
+    await abrirPropiedad(page, `E2E Antigua ${RUN}`);
+    await expect(propSel(page).getByText("Sin propietarios vinculados.")).toBeVisible();
+
+    // 1) Solicitar datos a un propietario nuevo
+    await propSel(page).getByRole("button", { name: /Agregar propietario/ }).first().click();
+    let dialog = page.getByRole("dialog");
+    await expect(dialog.getByRole("heading", { name: "Agregar propietario" })).toBeVisible();
+    await expect(dialog.getByRole("button", { name: /Continuar sin propietario/ })).toHaveCount(0);
+    await dialog.getByRole("button", { name: "Generar enlace" }).click();
+    await expect(dialog.getByText(/Elegí una opción/)).toBeVisible();
+    await dialog.getByRole("button", { name: /Solicitar datos a un propietario nuevo/ }).click();
+    await dialog.getByRole("button", { name: "Generar enlace" }).click();
+    await expect(dialog.getByText("Enlace generado")).toBeVisible();
+    await expect(dialog.getByRole("button", { name: /Copiar link/ })).toHaveCount(1);
+    await dialog.getByRole("button", { name: /Ir a la propiedad/ }).click();
+    await expect(propSel(page).getByText("Propietario nuevo")).toBeVisible();
+    await expect(propSel(page).getByText("Pendiente de completar")).toBeVisible();
+    // Pendiente: se gestiona desde la propiedad sin esperar a que complete
+    await expect(propSel(page).getByRole("button", { name: /Copiar link/ })).toBeVisible();
+    await expect(propSel(page).getByRole("button", { name: /Eliminar solicitud/ })).toBeVisible();
+
+    // 2) Asignar un propietario registrado
+    await propSel(page).getByRole("button", { name: /Agregar propietario/ }).first().click();
+    dialog = page.getByRole("dialog");
+    await dialog.getByRole("button", { name: /Asignar propietario existente/ }).click();
+    await dialog.getByPlaceholder(/Buscar por nombre, apellido o DNI/).fill(`Existente${RUN}`);
+    await dialog.getByRole("button", { name: new RegExp(`Ana Existente${RUN}`) }).click();
+    await dialog.getByRole("button", { name: "Vincular propietario" }).click();
+    await expect(dialog.getByText("Propietario vinculado")).toBeVisible();
+    await dialog.getByRole("button", { name: /Ir a la propiedad/ }).click();
+    await expect(propSel(page).getByText(`Ana Existente${RUN}`)).toBeVisible();
+
+    // Misma ficha, inquilinos anteriores intactos, sin pedirle datos a Ana
+    expect(sql(`SELECT count(*) FROM inmuebles WHERE direccion = 'E2E Antigua ${RUN}'`)).toBe("1");
+    expect(sql(`SELECT md5(string_agg(s::text, '|' ORDER BY id)) FROM solicitudes s WHERE tipo = 'inquilino' AND inmueble_id = ${vieja.inmueble_id}`)).toBe(antes);
+    expect(sql(`SELECT count(*) FROM solicitudes WHERE tipo = 'propietario' AND inmueble_id = ${vieja.inmueble_id}`)).toBe("1");
+    expect(sql(`SELECT count(*) FROM inmueble_propietarios WHERE inmueble_id = ${vieja.inmueble_id} AND propietario_id = ${propExistenteId} AND desvinculado_at IS NULL`)).toBe("1");
+  });
+
+  test("registro de propietarios: buscar, ver documentación, editar y desvincular", async ({ page }) => {
     await useLocalSupabase(page, { admin: true });
     await page.goto("/admin");
     await page.getByRole("button", { name: "Propietarios", exact: true }).click();
+    await expect(page.getByRole("button", { name: /Solicitar datos a un propietario/ })).toBeVisible();
     await page.getByPlaceholder(/Buscar por nombre, apellido, DNI o teléfono/).fill(dniExistente.slice(0, 5));
     await page.getByRole("button", { name: new RegExp(`Ana Existente${RUN}`) }).click();
 
-    // Ficha con sus dos propiedades
+    // Ficha con sus tres propiedades y su documentación (enlaces firmados: bucket privado)
     await expect(page.getByRole("heading", { name: `Ana Existente${RUN}` })).toBeVisible();
     await expect(page.getByText(`E2E Primera ${RUN}`)).toBeVisible();
     await expect(page.getByText(`E2E Segunda ${RUN}`)).toBeVisible();
+    await expect(page.getByText(`E2E Antigua ${RUN}`)).toBeVisible();
+    const fotos = page.locator("section", { has: page.getByRole("heading", { name: "Documentación" }) }).locator("img");
+    await expect(fotos).toHaveCount(2);
+    for (const src of await fotos.evaluateAll((els) => els.map((e) => (e as HTMLImageElement).src))) {
+      expect(src).toContain("/storage/v1/object/sign/solicitudes-docs/");
+    }
 
     // Editar: se refleja en todas las propiedades
     await page.getByRole("button", { name: /Editar datos/ }).click();
@@ -207,7 +322,7 @@ test.describe("Panel de administración", () => {
     await dlg.getByPlaceholder("11 xxxx-xxxx").fill("11 9999-0000");
     await dlg.getByRole("button", { name: "Guardar cambios" }).click();
     await expect(page.getByText("11 9999-0000").first()).toBeVisible();
-    expect(sql(`SELECT celular FROM propietarios WHERE id = ${propExistenteId}`)).toBe("11 9999-0000");
+    expect(sql(`SELECT celular || ',' || (dni_frente_url IS NOT NULL)::text FROM propietarios WHERE id = ${propExistenteId}`)).toBe("11 9999-0000,true");
 
     // Ir a una propiedad desde la ficha y ver el dato actualizado
     await page.getByRole("button", { name: new RegExp(`^E2E Segunda ${RUN}`) }).click();
@@ -220,22 +335,89 @@ test.describe("Panel de administración", () => {
     await page.getByRole("alertdialog").getByRole("button", { name: "Desvincular" }).click();
     await expect(page.getByText("Propietario desvinculado")).toBeVisible();
     expect(sql(`SELECT count(*) FROM propietarios WHERE id = ${propExistenteId}`)).toBe("1");
-    expect(sql(`SELECT count(*) FROM inmueble_propietarios WHERE propietario_id = ${propExistenteId} AND desvinculado_at IS NULL`)).toBe("1");
+    expect(sql(`SELECT count(*) FROM inmueble_propietarios WHERE propietario_id = ${propExistenteId} AND desvinculado_at IS NULL`)).toBe("2");
+  });
+
+  test("eliminar solicitudes pendientes y completadas: el enlace deja de funcionar y el propietario conserva sus otras propiedades", async ({ page }) => {
+    await useLocalSupabase(page, { admin: true });
+    const inmSeg = Number(sql(`SELECT id FROM inmuebles WHERE direccion = 'E2E Segunda ${RUN}'`));
+    const pedro = sqlJson<{ id: number }>(`SELECT to_json(p) FROM propietarios p WHERE apellido = 'Nuevo${RUN}'`);
+    // Pedro también es propietario de otra propiedad
+    const otra = sqlJson<{ id: number }>(`SELECT to_json(inmueble_obtener_o_crear('E2E Otra de Pedro ${RUN}'))`, "authenticated");
+    sql(`INSERT INTO inmueble_propietarios (inmueble_id, propietario_id, origen) VALUES (${otra.id}, ${pedro.id}, 'manual')`, "authenticated");
+    const solPedro = sqlJson<{ id: number; token: string }>(`SELECT to_json(s) FROM solicitudes s WHERE inmueble_id = ${inmSeg} AND tipo = 'propietario'`);
+    const solInq = sqlJson<{ id: number; token: string }>(`SELECT to_json(s) FROM solicitudes s WHERE inmueble_id = ${inmSeg} AND tipo = 'inquilino'`);
+    sql(`INSERT INTO storage.objects (bucket_id, name) VALUES ('solicitudes-docs', 'solicitud-${solPedro.id}/persona-1/frente-1.jpg'), ('solicitudes-docs', 'solicitud-${solPedro.id}/persona-1/dorso-1.jpg'), ('solicitudes-docs', 'solicitud-${solPedro.id}/solicitud.pdf')`);
+
+    await abrirPropiedad(page, `E2E Segunda ${RUN}`);
+
+    // 1) Solicitud COMPLETADA de propietario
+    const filaPedro = propSel(page).locator("div.px-5.py-4", { hasText: `Pedro Nuevo${RUN}` });
+    await filaPedro.getByRole("button", { name: /Eliminar solicitud/ }).click();
+    const alerta = page.getByRole("alertdialog");
+    await expect(alerta).toContainText("El propietario sigue en el registro general");
+    await alerta.getByRole("button", { name: "Eliminar solicitud" }).click();
+    await expect(page.getByText("Solicitud eliminada")).toBeVisible();
+    expect(sql(`SELECT count(*) FROM solicitudes WHERE id = ${solPedro.id}`)).toBe("0");
+    expect(sql(`SELECT datos_completos::text FROM propietarios WHERE id = ${pedro.id}`)).toBe("true");
+    expect(sql(`SELECT count(*) FROM inmueble_propietarios WHERE propietario_id = ${pedro.id} AND desvinculado_at IS NULL`)).toBe("2");
+    // Se borró el PDF pero no las fotos del DNI de su ficha
+    expect(sql(`SELECT string_agg(name, ',' ORDER BY name) FROM storage.objects WHERE name LIKE 'solicitud-${solPedro.id}/%'`))
+      .toBe(`solicitud-${solPedro.id}/persona-1/dorso-1.jpg,solicitud-${solPedro.id}/persona-1/frente-1.jpg`);
+    await expect(propSel(page).getByText(`Pedro Nuevo${RUN}`)).toBeVisible();
+
+    // 2) Solicitud PENDIENTE de inquilinos
+    await inqSel(page).locator("div.px-5.py-4", { hasText: "Familia Pérez" }).getByRole("button", { name: "Eliminar", exact: true }).click();
+    await expect(page.getByRole("alertdialog")).toContainText("El enlace dejará de funcionar");
+    await page.getByRole("alertdialog").getByRole("button", { name: "Volver", exact: true }).click(); // primero se arrepiente
+    expect(sql(`SELECT count(*) FROM solicitudes WHERE id = ${solInq.id}`)).toBe("1");
+    await inqSel(page).locator("div.px-5.py-4", { hasText: "Familia Pérez" }).getByRole("button", { name: "Eliminar", exact: true }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Eliminar solicitud" }).click();
+    await expect.poll(() => sql(`SELECT count(*) FROM solicitudes WHERE id = ${solInq.id}`)).toBe("0");
+
+    // 3) Solicitud COMPLETADA de inquilinos (en la propiedad antigua)
+    const inmAnt = Number(sql(`SELECT id FROM inmuebles WHERE direccion = 'E2E Antigua ${RUN}'`));
+    sql(`UPDATE solicitudes SET estado = 'completada', fecha_completada = now() WHERE inmueble_id = ${inmAnt} AND tipo = 'inquilino'`);
+    await abrirPropiedad(page, `E2E Antigua ${RUN}`);
+    await inqSel(page).locator("div.px-5.py-4", { hasText: "Inquilino viejo" }).getByRole("button", { name: "Eliminar", exact: true }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Eliminar solicitud" }).click();
+    await expect.poll(() => sql(`SELECT count(*) FROM solicitudes WHERE inmueble_id = ${inmAnt} AND tipo = 'inquilino'`)).toBe("0");
+
+    // Los enlaces eliminados dejan de funcionar
+    for (const s of [solPedro, solInq]) {
+      await page.goto(`/ficha/index?id=${s.id}&t=${s.token}`);
+      await expect(page.getByRole("heading", { name: "Solicitud no encontrada" })).toBeVisible();
+    }
+  });
+
+  test("eliminar una propiedad completa no elimina a sus propietarios ni sus otras propiedades", async ({ page }) => {
+    await useLocalSupabase(page, { admin: true });
+    const inmAnt = Number(sql(`SELECT id FROM inmuebles WHERE direccion = 'E2E Antigua ${RUN}'`));
+    const pendiente = sqlJson<{ id: number; token: string }>(`SELECT to_json(s) FROM solicitudes s WHERE inmueble_id = ${inmAnt} AND tipo = 'propietario'`);
+    await abrirPropiedad(page, `E2E Antigua ${RUN}`);
+    await page.getByRole("button", { name: "Eliminar", exact: true }).first().click();
+    const alerta = page.getByRole("alertdialog");
+    await expect(alerta).toContainText("no se eliminan");
+    await alerta.getByRole("button", { name: "Eliminar propiedad" }).click();
+    await expect(page.getByText("Propiedad eliminada")).toBeVisible();
+    expect(sql(`SELECT count(*) FROM inmuebles WHERE id = ${inmAnt}`)).toBe("0");
+    expect(sql(`SELECT count(*) FROM propietarios WHERE id = ${propExistenteId}`)).toBe("1");
+    expect(sql(`SELECT count(*) FROM inmueble_propietarios WHERE propietario_id = ${propExistenteId} AND desvinculado_at IS NULL`)).toBe("1"); // E2E Primera
+    await page.goto(`/ficha/index?id=${pendiente.id}&t=${pendiente.token}`);
+    await expect(page.getByRole("heading", { name: "Solicitud no encontrada" })).toBeVisible();
   });
 
   test("cancelar una solicitud pendiente pide confirmación y conserva el historial", async ({ page }) => {
+    nuevoLote(`E2E Cancelar ${RUN}`, "", "", [{ nombre_ref: "Inquilino Uno" }], []);
     await useLocalSupabase(page, { admin: true });
-    await page.goto("/admin");
-    await page.getByRole("button", { name: "Solicitudes de datos" }).click();
-    await page.getByPlaceholder(/Buscar por dirección/).fill(`E2E Segunda ${RUN}`);
-    await page.getByRole("button", { name: new RegExp(`E2E Segunda ${RUN}`) }).click();
+    await abrirPropiedad(page, `E2E Cancelar ${RUN}`);
 
     const fila = page.locator("div.px-5.py-4", { hasText: "Inquilino Uno" });
     await fila.getByRole("button", { name: "Cancelar" }).click();
     await expect(page.getByRole("alertdialog")).toContainText("¿Cancelar esta solicitud?");
     await page.getByRole("alertdialog").getByRole("button", { name: "Cancelar solicitud" }).click();
     await expect(page.getByText("Solicitud cancelada")).toBeVisible();
-    expect(sql(`SELECT estado FROM solicitudes WHERE nombre_ref = 'Inquilino Uno' AND direccion LIKE 'E2E Segunda ${RUN}%'`)).toBe("cancelada");
+    expect(sql(`SELECT estado FROM solicitudes WHERE nombre_ref = 'Inquilino Uno' AND direccion LIKE 'E2E Cancelar ${RUN}%'`)).toBe("cancelada");
     await expect(page.getByText(/Historial de inquilinos \(1\)/)).toBeVisible();
   });
 });

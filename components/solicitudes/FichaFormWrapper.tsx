@@ -72,6 +72,9 @@ export function FichaFormWrapper() {
   const [declaration, setDeclaration] = useState(false);
   const [generatingPdf, setGeneratingPdf] = useState(false);
   const savedRef = useRef(false);
+  // Fotos del DNI recién procesadas (URL guardada → imagen local), para
+  // armar el PDF sin volver a descargarlas: el bucket es privado.
+  const fotosLocales = useRef<Record<string, string>>({});
 
   // ── Carga inicial ─────────────────────────────────────────
   useEffect(() => {
@@ -173,12 +176,14 @@ export function FichaFormWrapper() {
     setDniUploading((p) => ({ ...p, [tipo]: true }));
     try {
       const url = await uploadDniImage(solicitud.id, currentPersona, tipo, blob);
+      fotosLocales.current[url] = preview;
       const key = tipo === "frente" ? "dni_frente_url" : "dni_dorso_url";
       updateFicha({ [key]: url });
-      // Guardar en Supabase inmediatamente
-      await guardar(currentPersona, { ...currentFicha, [key]: url });
+      setSubmitError("");
+      // Guardar en Supabase inmediatamente (si falla, se guarda al avanzar)
+      await guardar(currentPersona, { ...currentFicha, [key]: url }).catch(() => {});
     } catch {
-      // El preview local ya está guardado; continuar
+      setSubmitError("No se pudo subir la foto. Revisá tu conexión y volvé a cargarla.");
     } finally {
       setDniUploading((p) => ({ ...p, [tipo]: false }));
     }
@@ -267,7 +272,8 @@ export function FichaFormWrapper() {
       try {
         const pdfBlob = await generateSolicitudPdf(
           { ...solicitud, fecha_completada: new Date().toISOString() },
-          fichasArray
+          fichasArray,
+          fotosLocales.current
         );
         pdfUrl = await uploadPdf(solicitud.id, pdfBlob);
       } catch {}
@@ -446,8 +452,9 @@ export function FichaFormWrapper() {
               <p className="text-[13px] text-amber-900 font-semibold mb-2">Importante:</p>
               {esPropietario ? (
                 <ul className="text-[12px] text-amber-800 space-y-1 list-disc list-inside">
-                  <li>Tenga a mano su DNI y CUIT/CUIL.</li>
-                  <li>La carga demora aproximadamente 2 minutos.</li>
+                  <li>Tenga a mano su DNI (frente y dorso) y su CUIT/CUIL.</li>
+                  <li>Puede sacar las fotos del DNI con el celular o elegirlas de la galería.</li>
+                  <li>La carga demora aproximadamente 3 minutos.</li>
                   <li>Los datos son exclusivos para gestión inmobiliaria.</li>
                 </ul>
               ) : (
@@ -567,9 +574,9 @@ export function FichaFormWrapper() {
         {currentStep === "laboral" && <StepLaboral ficha={currentFicha} onChange={updateFicha} />}
         {currentStep === "habitacional" && <StepHabitacional ficha={currentFicha} onChange={updateFicha} />}
         {currentStep === "documentacion" && (
-          <StepDocumentacion ficha={currentFicha} onUpload={handleDniUpload} uploading={dniUploading} />
+          <StepDocumentacion ficha={currentFicha} onUpload={handleDniUpload} uploading={dniUploading} previews={fotosLocales.current} />
         )}
-        {currentStep === "revision" && <StepRevision ficha={currentFicha} tipo={tipo} />}
+        {currentStep === "revision" && <StepRevision ficha={currentFicha} tipo={tipo} previews={fotosLocales.current} />}
 
         {/* Error */}
         {submitError && (

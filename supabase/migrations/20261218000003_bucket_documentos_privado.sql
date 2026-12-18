@@ -1,0 +1,22 @@
+-- ============================================================
+-- DOCUMENTOS PRIVADOS (bucket solicitudes-docs)
+-- Parte 4. Ejecutar DESPUÉS de publicar el frontend que usa enlaces firmados.
+--
+-- Hasta ahora el bucket era público: cualquiera que conociera (o adivinara)
+-- la URL de un archivo podía descargarlo. Los PDF antiguos tienen rutas
+-- predecibles (solicitud-N/solicitud-N.pdf) y contienen datos personales y
+-- fotos del DNI.
+--
+-- Con el bucket privado:
+--   · Las URLs públicas dejan de funcionar.
+--   · El panel (usuarios autenticados, política allow_auth_all) ve los
+--     archivos mediante enlaces firmados que vencen en 1 hora.
+--   · El formulario público sigue pudiendo SUBIR archivos sólo a la carpeta
+--     de su propia solicitud mientras está pendiente (política
+--     solicitudes_docs_anon_insert), sin poder leer ni listar nada.
+--
+-- No borra ni mueve archivos. Para volver atrás:
+--   UPDATE storage.buckets SET public = true WHERE id = 'solicitudes-docs';
+-- ============================================================
+
+UPDATE storage.buckets SET public = false WHERE id = 'solicitudes-docs';

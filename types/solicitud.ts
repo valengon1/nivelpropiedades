@@ -129,9 +129,10 @@ export const FORM_STEPS: FormStep[] = [
 
 /**
  * Pasos del formulario de propietarios: los mismos primeros pasos del de
- * inquilinos, terminando donde empiezan los datos laborales.
+ * inquilinos más la documentación (fotos del DNI), sin datos laborales
+ * ni habitacionales.
  */
-export const OWNER_FORM_STEPS: FormStep[] = ["personal", "domicilio", "revision"];
+export const OWNER_FORM_STEPS: FormStep[] = ["personal", "domicilio", "documentacion", "revision"];
 
 export function getFormSteps(tipo: SolicitudTipo): FormStep[] {
   return tipo === "propietario" ? OWNER_FORM_STEPS : FORM_STEPS;

@@ -7,7 +7,7 @@ import {
 } from "lucide-react";
 import type { Solicitud } from "@/types/solicitud";
 import type { EstadoPersona } from "./GestionContext";
-import { buildFichaUrl, buildShareText, isExpired } from "@/lib/solicitudes";
+import { buildFichaUrl, buildShareText, isExpired, urlsFirmadas } from "@/lib/solicitudes";
 
 // Piezas visuales del panel de solicitudes / propietarios, con el mismo
 // estilo que el resto del administrador.
@@ -22,6 +22,8 @@ export const btnPrimary =
   "h-10 px-5 bg-[#0a0a0a] text-white text-[11px] font-bold uppercase tracking-wide hover:bg-[#1a1a1a] transition-colors inline-flex items-center justify-center gap-2 flex-shrink-0 disabled:opacity-50";
 export const btnSecondary =
   "h-10 px-5 border border-[#e5e5e5] bg-white text-[11px] font-semibold text-[#6b6b6b] hover:border-[#0a0a0a] hover:text-[#0a0a0a] transition-colors uppercase tracking-wide inline-flex items-center justify-center gap-2 disabled:opacity-50";
+export const btnDanger =
+  "h-10 px-5 border border-red-200 bg-white text-[11px] font-semibold text-red-600 hover:border-red-500 hover:bg-red-50 transition-colors uppercase tracking-wide inline-flex items-center justify-center gap-2 disabled:opacity-50";
 export const labelAdmin = "block text-[10px] font-bold tracking-[0.1em] uppercase text-[#a3a3a3] mb-1.5";
 export const inputAdmin =
   "w-full h-10 border border-[#e5e5e5] bg-white px-3 text-[14px] text-[#0a0a0a] focus:border-[#0a0a0a] focus:outline-none transition-colors";
@@ -287,6 +289,50 @@ export function StatCard({ label, value, accent, numColor, icon }: { label: stri
         <p className={`text-[28px] sm:text-[32px] font-bold leading-none ${numColor}`} style={{ letterSpacing: "-0.04em" }}>{value}</p>
       </div>
       <div className="w-9 h-9 rounded-full bg-[#f7f7f6] flex items-center justify-center flex-shrink-0">{icon}</div>
+    </div>
+  );
+}
+
+// ── Documentos privados ───────────────────────────────────────
+
+/**
+ * Enlaces firmados (temporales) para ver documentos del bucket privado.
+ * Devuelve un mapa URL guardada → enlace para mostrar.
+ */
+export function useUrlsFirmadas(urls: (string | null | undefined)[]): Record<string, string> {
+  const key = urls.filter(Boolean).join("|");
+  const [map, setMap] = useState<Record<string, string>>({});
+  useEffect(() => {
+    let alive = true;
+    const list = key ? key.split("|") : [];
+    if (!list.length) { setMap({}); return; }
+    urlsFirmadas(list).then((m) => { if (alive) setMap(m); }).catch(() => {});
+    return () => { alive = false; };
+  }, [key]);
+  return map;
+}
+
+/** Fotos del DNI (frente y dorso) con enlace para verlas en tamaño completo. */
+export function FotosDni({ frente, dorso, size = "md" }: { frente: string; dorso: string; size?: "md" | "lg" }) {
+  const firmadas = useUrlsFirmadas([frente, dorso]);
+  const alto = size === "lg" ? "h-32" : "h-20";
+  return (
+    <div className="flex gap-4 flex-wrap">
+      {([["DNI Frente", frente], ["DNI Dorso", dorso]] as const).map(([label, u]) => (
+        <div key={label}>
+          <p className="text-[9px] font-bold uppercase tracking-wide text-[#a3a3a3] mb-1">{label}</p>
+          {!u ? (
+            <div className={`${alto} w-32 border border-dashed border-[#e5e5e5] flex items-center justify-center text-[10px] text-[#a3a3a3]`}>Sin cargar</div>
+          ) : firmadas[u] ? (
+            <a href={firmadas[u]} target="_blank" rel="noopener noreferrer" title={`Ver ${label}`}>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={firmadas[u]} alt={label} className={`${alto} object-contain border border-[#e5e5e5] bg-[#f7f7f6]`} />
+            </a>
+          ) : (
+            <div className={`${alto} w-32 border border-[#e5e5e5] flex items-center justify-center`}><Loader2 size={14} className="animate-spin text-[#a3a3a3]" /></div>
+          )}
+        </div>
+      ))}
     </div>
   );
 }

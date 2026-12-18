@@ -13,8 +13,8 @@ tests/fixtures/setup-gestion-db.sh "host=localhost port=5432 user=postgres" gest
 
 El script crea roles `anon` / `authenticated`, un stub de los esquemas `auth` y
 `storage` de Supabase, aplica la migración original de solicitudes, carga
-solicitudes "viejas" de ejemplo (`seed-legacy.sql`) y después las dos
-migraciones nuevas, igual que en producción.
+solicitudes "viejas" de ejemplo (`seed-legacy.sql`) y después las migraciones
+nuevas (partes 1 a 4), igual que en producción.
 
 ## 2. Escenarios de base de datos (SQL)
 
@@ -25,7 +25,8 @@ psql "host=localhost port=5432 user=postgres dbname=gestion_e2e" -f tests/fixtur
 ```
 
 Verifica permisos de `anon`, enlaces anteriores, alta automática de
-propietarios, reutilización por DNI, vínculos, historial, fusión y Storage.
+propietarios (con fotos del DNI), reutilización por DNI, vínculos, historial,
+fusión, eliminación de solicitudes y propiedades, Storage y bucket privado.
 Termina con `✔ TODOS LOS ESCENARIOS PASARON`.
 
 ## 3. Pruebas E2E (navegador)

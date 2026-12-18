@@ -8,7 +8,7 @@ import {
 import type { Solicitud } from "@/types/solicitud";
 import { type Inmueble, inmuebleEtiqueta, inmuebleUnidad, propietarioNombre } from "@/types/propietario";
 import {
-  cancelarSolicitud, deleteSolicitud, regenerarTokenSolicitud, setSolicitudDesvinculada,
+  cancelarSolicitud, deleteSolicitud, eliminarInmuebleCompleto, regenerarTokenSolicitud, setSolicitudDesvinculada,
   errorMessage, formatFecha, logAudit,
 } from "@/lib/solicitudes";
 import { desvincularPropietario, fusionarInmuebles, updateInmueble } from "@/lib/propietarios";
@@ -17,7 +17,7 @@ import { DireccionForm, InmueblePicker, validarDireccion, type DireccionNueva } 
 import { NuevaSolicitudWizard } from "./NuevaSolicitudWizard";
 import { SolicitudDatosModal } from "./SolicitudDatosModal";
 import {
-  ConfirmModal, EstadoBadge, LinkActions, Modal, btnPrimary, btnSecondary, btnSm, btnSmDanger,
+  ConfirmModal, EstadoBadge, LinkActions, Modal, btnPrimary, btnSecondary, btnSm, btnSmDanger, btnDanger,
   diasRestantes, labelAdmin, EmptyState,
 } from "./ui";
 import { PropietarioForm } from "@/components/propietarios/PropietarioForm";
@@ -77,12 +77,51 @@ export function InmuebleDetalle({ inmuebleId }: { inmuebleId: number }) {
       }, "Solicitud cancelada", "No se pudo cancelar"),
     });
 
-  const pedirEliminar = (s: Solicitud) =>
+  const pedirEliminar = (s: Solicitud) => {
+    const completada = s.estado === "completada";
+    const esProp = s.tipo === "propietario";
     setConfirm({
-      title: "¿Eliminar definitivamente?",
-      message: "Esta acción no puede deshacerse. Se eliminarán la solicitud, sus fichas, fotos del DNI y PDF. Si sólo querés que el enlace deje de funcionar, usá «Cancelar».",
-      confirmLabel: "Eliminar definitivamente",
-      run: () => run(() => deleteSolicitud(s.id), "Solicitud eliminada", "Error al eliminar"),
+      title: `¿Eliminar esta solicitud de ${esProp ? "propietario" : "inquilinos"}?`,
+      message: (
+        <>
+          <span className="block mb-2">Esta acción no puede deshacerse. El enlace dejará de funcionar de inmediato.</span>
+          {esProp ? (
+            completada
+              ? <span className="block">Se eliminan el formulario enviado y su PDF. <strong>El propietario sigue en el registro general</strong>, con sus datos y fotos del DNI, y vinculado a sus propiedades. Para quitarlo de esta propiedad usá «Desvincular».</span>
+              : <span className="block">Se eliminan los datos que haya cargado hasta ahora. Ningún propietario del registro se ve afectado.</span>
+          ) : (
+            <span className="block">Se eliminan {completada ? "las fichas, fotos del DNI y PDF" : "los datos cargados hasta ahora"} de esta solicitud. Si sólo querés que el enlace deje de funcionar conservando los datos, usá «Cancelar».</span>
+          )}
+        </>
+      ),
+      confirmLabel: "Eliminar solicitud",
+      run: () => run(() => deleteSolicitud(s.id, adminEmail), "Solicitud eliminada", "Error al eliminar"),
+    });
+  };
+
+  const solicitudesDeLaPropiedad = g.solicitudes.filter((s) => s.inmueble_id === inm.id);
+  const pedirEliminarPropiedad = () =>
+    setConfirm({
+      title: "¿Eliminar la propiedad y todas sus solicitudes?",
+      message: (
+        <>
+          <span className="block mb-2">
+            Se eliminan <strong>{inmuebleEtiqueta(inm)}</strong> y sus {solicitudesDeLaPropiedad.length} solicitud{solicitudesDeLaPropiedad.length !== 1 ? "es" : ""} (inquilinos y propietarios, pendientes y completadas), con sus fichas, fotos y PDF. Los enlaces dejan de funcionar.
+          </span>
+          <span className="block">Los propietarios vinculados <strong>no se eliminan</strong>: siguen en el registro general y en sus otras propiedades. Esta acción no puede deshacerse.</span>
+        </>
+      ),
+      confirmLabel: "Eliminar propiedad",
+      run: async () => {
+        try {
+          await eliminarInmuebleCompleto(inm.id, solicitudesDeLaPropiedad.map((s) => s.id), adminEmail);
+          notify("Propiedad eliminada");
+          abrirInmueble(null);
+          await reload();
+        } catch (e) {
+          notify(errorMessage(e, "No se pudo eliminar la propiedad"));
+        }
+      },
     });
 
   const pedirDesvincularProp = (f: FilaPropietario) =>
@@ -137,6 +176,7 @@ export function InmuebleDetalle({ inmuebleId }: { inmuebleId: number }) {
           <button onClick={() => setWizard("todo")} className={btnPrimary}><Plus size={14} /> Solicitar datos</button>
           <button onClick={() => setEditarDir(true)} className={btnSecondary}><Pencil size={13} /> Editar</button>
           <button onClick={() => setFusionar(true)} className={btnSecondary} title="Unificar con otra propiedad duplicada"><GitMerge size={13} /> Fusionar</button>
+          <button onClick={pedirEliminarPropiedad} className={btnDanger} title="Eliminar la propiedad con todas sus solicitudes"><Trash2 size={13} /> Eliminar</button>
         </div>
       </div>
 
@@ -147,11 +187,14 @@ export function InmuebleDetalle({ inmuebleId }: { inmuebleId: number }) {
             <h3 id="sec-propietarios" className="text-[11px] font-bold tracking-[0.1em] uppercase text-[#0a0a0a] flex items-center gap-2">
               <User size={13} /> Propietarios <span className="text-[#a3a3a3]">({r.cantPropietarios})</span>
             </h3>
-            <button onClick={() => setWizard("propietario")} className={btnSm}><UserPlus size={11} /> Agregar</button>
+            <button onClick={() => setWizard("propietario")} className={btnSm}><UserPlus size={11} /> Agregar propietario</button>
           </header>
           <div className="divide-y divide-[#f0f0ec]">
             {r.propietarios.length === 0 && (
-              <p className="px-5 py-8 text-center text-[12px] text-[#a3a3a3]">Sin propietarios vinculados.</p>
+              <div className="px-5 py-8 text-center">
+                <p className="text-[12px] text-[#a3a3a3] mb-3">Sin propietarios vinculados.</p>
+                <button onClick={() => setWizard("propietario")} className={btnSecondary}><UserPlus size={13} /> Agregar propietario</button>
+              </div>
             )}
             {r.propietarios.map((f) => (
               <FilaPropietarioView
@@ -187,11 +230,17 @@ export function InmuebleDetalle({ inmuebleId }: { inmuebleId: number }) {
                     <div key={`c${s.id}`} className="px-5 py-3 flex flex-wrap items-center justify-between gap-2">
                       <div>
                         <p className="text-[13px] font-semibold text-[#6b6b6b]">{s.nombre_ref || `Solicitud #${s.id}`}</p>
-                        <p className="text-[11px] text-[#a3a3a3]">Cancelada {formatFecha(s.cancelada_at || s.updated_at)}</p>
+                        <p className="text-[11px] text-[#a3a3a3]">
+                          {s.estado === "completada"
+                            ? `Completada ${formatFecha(s.fecha_completada || s.updated_at)}`
+                            : `Cancelada ${formatFecha(s.cancelada_at || s.updated_at)}`}
+                        </p>
                       </div>
                       <div className="flex gap-2">
-                        <LinkActions sol={s} notify={notify} onRegenerar={() => regenerar(s)} compact />
-                        <button onClick={() => pedirEliminar(s)} className={btnSmDanger} aria-label="Eliminar"><Trash2 size={11} /></button>
+                        {s.estado === "completada"
+                          ? <button onClick={() => setVerDatos(s)} className={btnSm}><Eye size={11} /> Datos</button>
+                          : <LinkActions sol={s} notify={notify} onRegenerar={() => regenerar(s)} compact />}
+                        <button onClick={() => pedirEliminar(s)} className={btnSmDanger}><Trash2 size={11} /> Eliminar</button>
                       </div>
                     </div>
                   ))}
@@ -336,8 +385,8 @@ function FilaPropietarioView({
         {f.solicitudOrigen && <button onClick={() => onVerDatos(f.solicitudOrigen!)} className={btnSm}><FileText size={11} /> Datos enviados</button>}
         {pend && !p && <button onClick={() => onVerDatos(pend)} className={btnSm}><Eye size={11} /> Ver avance</button>}
         {f.vinculo && <button onClick={onDesvincular} className={btnSmDanger}><Unlink size={11} /> Desvincular</button>}
-        {pend && !f.vinculo && (
-          <button onClick={() => onEliminar(pend)} className={btnSmDanger} aria-label="Eliminar solicitud"><Trash2 size={11} /></button>
+        {(pend || f.solicitudOrigen) && (
+          <button onClick={() => onEliminar((pend || f.solicitudOrigen)!)} className={btnSmDanger}><Trash2 size={11} /> Eliminar solicitud</button>
         )}
       </div>
     </div>
@@ -397,7 +446,7 @@ function GrupoInquilinosView({
             {historial ? <><Undo2 size={11} /> Reactivar</> : <><Archive size={11} /> Pasar a historial</>}
           </button>
         )}
-        <button onClick={onEliminar} className={btnSmDanger} aria-label="Eliminar solicitud"><Trash2 size={11} /></button>
+        <button onClick={onEliminar} className={btnSmDanger}><Trash2 size={11} /> Eliminar</button>
       </div>
     </div>
   );

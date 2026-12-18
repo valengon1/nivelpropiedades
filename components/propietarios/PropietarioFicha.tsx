@@ -13,7 +13,7 @@ import {
 } from "@/components/solicitudes/admin/Pickers";
 import { SolicitudDatosModal } from "@/components/solicitudes/admin/SolicitudDatosModal";
 import {
-  ConfirmModal, EmptyState, EstadoBadge, Modal, btnPrimary, btnSecondary, btnSm, btnSmDanger,
+  ConfirmModal, EmptyState, EstadoBadge, FotosDni, Modal, btnPrimary, btnSecondary, btnSm, btnSmDanger,
 } from "@/components/solicitudes/admin/ui";
 import { PropietarioForm } from "./PropietarioForm";
 
@@ -103,6 +103,15 @@ export function PropietarioFicha({ propietarioId }: { propietarioId: number }) {
               {row("Celular", p.celular)}
               {row("Email", p.email)}
               {p.notas && row("Notas", p.notas)}
+            </div>
+          </section>
+          <section className="bg-white border border-[#e5e5e5]">
+            <h3 className="px-5 py-3.5 border-b border-[#e5e5e5] bg-[#fafaf8] text-[11px] font-bold tracking-[0.1em] uppercase text-[#0a0a0a]">Documentación</h3>
+            <div className="px-5 py-4">
+              <FotosDni frente={p.dni_frente_url} dorso={p.dni_dorso_url} size="lg" />
+              {(!p.dni_frente_url || !p.dni_dorso_url) && (
+                <p className="text-[11px] text-[#a3a3a3] mt-3">Las fotos del DNI las carga el propietario desde su enlace de solicitud.</p>
+              )}
             </div>
           </section>
         </div>

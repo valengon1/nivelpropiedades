@@ -86,21 +86,33 @@ SELECT ficha_guardar(:sol_prop, :'tok_prop', 1, '{
   "nombre":"Roberto","apellido":"Martínez","dni":"20.123.456","cuit_cuil":"20-20123456-3",
   "fecha_nacimiento":"1970-05-10","nacionalidad":"Argentina","estado_civil":"casado",
   "nombre_conyuge":"Laura","apellido_conyuge":"Sosa",
-  "trabaja":true,"empresa":"NO DEBE GUARDARSE","dni_frente_url":"https://evil/x.jpg",
+  "trabaja":true,"empresa":"NO DEBE GUARDARSE",
   "paso_completado":1}') IS NOT NULL;
-SELECT ficha_guardar(:sol_prop, :'tok_prop', 1, '{
+SELECT pg_temp.ok(pg_temp.err(format('SELECT ficha_guardar(%s, %L, 1, %L)', :sol_prop, :'tok_prop',
+  '{"dni_frente_url":"https://evil/x.jpg"}')) = 'Archivo de DNI inválido', 'propietario: DNI fuera de su carpeta rechazado');
+SELECT pg_temp.ok(pg_temp.err(format('SELECT ficha_guardar(%s, %L, 1, %L)', :sol_prop, :'tok_prop', '{
   "dom_calle":"Cabildo","dom_numero":"100","dom_localidad":"CABA","dom_provincia":"CABA","dom_cp":"1426",
   "telefono_particular":"011 4444-5555","celular":"11 5555-6666","email":"roberto@mail.com",
-  "paso_completado":3,"completada":true}') IS NOT NULL;
+  "paso_completado":3,"completada":true}')) = 'El DNI Frente es obligatorio', 'propietario: el DNI frente es obligatorio');
+SELECT ficha_guardar(:sol_prop, :'tok_prop', 1, format('{
+  "dom_calle":"Cabildo","dom_numero":"100","dom_localidad":"CABA","dom_provincia":"CABA","dom_cp":"1426",
+  "telefono_particular":"011 4444-5555","celular":"11 5555-6666","email":"roberto@mail.com",
+  "dni_frente_url":"https://x/storage/v1/object/public/solicitudes-docs/solicitud-%1$s/persona-1/frente-1.jpg",
+  "dni_dorso_url":"https://x/storage/v1/object/public/solicitudes-docs/solicitud-%1$s/persona-1/dorso-1.jpg",
+  "paso_completado":4,"completada":true}', :sol_prop)::jsonb) IS NOT NULL;
 SELECT pg_temp.ok(ficha_finalizar(:sol_prop, :'tok_prop') = '{"ok":true}', 'propietario finaliza el formulario');
 SELECT pg_temp.ok((ficha_obtener(:sol_prop, :'tok_prop')->'solicitud'->>'estado') = 'completada', 'enlace queda como completado');
 RESET ROLE;
 
 SET ROLE authenticated;
-SELECT pg_temp.ok((SELECT trabaja IS NULL AND empresa IS NULL AND dni_frente_url IS NULL FROM fichas_personas WHERE solicitud_id = :sol_prop),
-  'ficha de propietario no guardó campos laborales/documentación');
+SELECT pg_temp.ok((SELECT trabaja IS NULL AND empresa IS NULL FROM fichas_personas WHERE solicitud_id = :sol_prop),
+  'ficha de propietario no guardó campos laborales');
+SELECT pg_temp.ok((SELECT dni_frente_url LIKE '%/solicitud-' || :sol_prop || '/persona-1/frente-1.jpg' FROM fichas_personas WHERE solicitud_id = :sol_prop),
+  'ficha de propietario guardó el DNI de su propia carpeta');
 SELECT id AS prop_rob FROM propietarios WHERE dni_normalizado = '20123456' \gset
 SELECT pg_temp.ok((SELECT datos_completos FROM propietarios WHERE id = :prop_rob), 'propietario registrado automáticamente con datos completos');
+SELECT pg_temp.ok((SELECT dni_frente_url LIKE '%/solicitud-' || :sol_prop || '/persona-1/frente-1.jpg'
+  AND dni_dorso_url LIKE '%/dorso-1.jpg' FROM propietarios WHERE id = :prop_rob), 'fotos del DNI guardadas en la ficha del propietario');
 SELECT pg_temp.ok((SELECT propietario_id FROM solicitudes WHERE id = :sol_prop) = :prop_rob, 'solicitud referencia al propietario creado');
 SELECT pg_temp.ok(EXISTS (SELECT 1 FROM inmueble_propietarios WHERE inmueble_id = :inm_a AND propietario_id = :prop_rob
   AND origen = 'solicitud' AND desvinculado_at IS NULL), 'propietario vinculado a la propiedad');
@@ -134,7 +146,9 @@ SET ROLE anon;
 SELECT ficha_guardar(:sol_lau, :'tok_lau', 1, '{
   "nombre":"Laura","apellido":"Sosa","dni":"22333444","cuit_cuil":"27-22333444-1","fecha_nacimiento":"1975-01-02",
   "estado_civil":"casado","dom_calle":"Cabildo","dom_numero":"100","dom_localidad":"CABA","dom_provincia":"CABA",
-  "dom_cp":"1426","telefono_particular":"011 4444-5555","celular":"11 5555-7777","email":"laura@mail.com","completada":true}') IS NOT NULL;
+  "dom_cp":"1426","telefono_particular":"011 4444-5555","celular":"11 5555-7777","email":"laura@mail.com","completada":true}'::jsonb
+  || jsonb_build_object('dni_frente_url', format('https://x/storage/v1/object/public/solicitudes-docs/solicitud-%s/persona-1/frente-2.jpg', :sol_lau),
+                        'dni_dorso_url', format('https://x/storage/v1/object/public/solicitudes-docs/solicitud-%s/persona-1/dorso-2.jpg', :sol_lau))) IS NOT NULL;
 SELECT ficha_finalizar(:sol_lau, :'tok_lau');
 RESET ROLE;
 SET ROLE authenticated;
@@ -166,12 +180,16 @@ SET ROLE anon;
 SELECT ficha_guardar(:sol_dup, :'tok_dup', 1, '{
   "nombre":"Roberto","apellido":"Impostor","dni":"20123456","cuit_cuil":"x","fecha_nacimiento":"1970-05-10",
   "estado_civil":"soltero","dom_calle":"Falsa","dom_numero":"1","dom_localidad":"X","dom_provincia":"CABA",
-  "dom_cp":"1","telefono_particular":"1","celular":"1","email":"a@b.co","completada":true}') IS NOT NULL;
+  "dom_cp":"1","telefono_particular":"1","celular":"1","email":"a@b.co","completada":true}'::jsonb
+  || jsonb_build_object('dni_frente_url', format('https://x/storage/v1/object/public/solicitudes-docs/solicitud-%s/persona-1/f.jpg', :sol_dup),
+                        'dni_dorso_url', format('https://x/storage/v1/object/public/solicitudes-docs/solicitud-%s/persona-1/d.jpg', :sol_dup))) IS NOT NULL;
 SELECT ficha_finalizar(:sol_dup, :'tok_dup');
 RESET ROLE;
 SET ROLE authenticated;
 SELECT pg_temp.ok((SELECT apellido = 'Martínez' AND celular = '11 9999-0000' FROM propietarios WHERE id = :prop_rob),
   'DNI existente: NO se sobrescriben los datos del propietario registrado');
+SELECT pg_temp.ok((SELECT dni_frente_url NOT LIKE '%/solicitud-' || :sol_dup || '/%' FROM propietarios WHERE id = :prop_rob),
+  'DNI existente: NO se reemplazan sus fotos del DNI');
 SELECT pg_temp.ok((SELECT propietario_id = :prop_rob AND nota_sistema LIKE 'El DNI ya estaba registrado%' FROM solicitudes WHERE id = :sol_dup),
   'DNI existente: se vincula al existente y queda la nota para revisar');
 
@@ -220,5 +238,77 @@ SELECT pg_temp.ok(pg_temp.err($q$INSERT INTO storage.objects (bucket_id, name) V
   'anon no sube archivos fuera de las carpetas de solicitudes');
 SELECT pg_temp.ok((SELECT count(*) FROM storage.objects) = 0, 'anon no puede listar archivos del bucket');
 RESET ROLE;
+
+-- ═══ 15. Propietario existente sin DNI → datos pendientes ═════════════════
+SET ROLE authenticated;
+INSERT INTO propietarios (nombre, apellido, dni, cuit_cuil, fecha_nacimiento, estado_civil, dom_calle, dom_numero,
+  dom_localidad, dom_provincia, dom_cp, telefono_particular, celular, email)
+VALUES ('Mario', 'Sinfoto', '30111222', '20-30111222-1', '1980-01-01', 'soltero', 'A', '1', 'B', 'C', '1', '1', '1', 'm@m.co')
+RETURNING id AS prop_mar \gset
+SELECT pg_temp.ok(NOT (SELECT datos_completos FROM propietarios WHERE id = :prop_mar), 'sin fotos del DNI los datos quedan pendientes');
+
+-- ═══ 16. Eliminar solicitudes ══════════════════════════════════════════════
+-- 16a. Pendiente de inquilinos: el enlace deja de funcionar.
+CREATE TEMP TABLE lote6 AS SELECT * FROM solicitudes_crear_lote(:inm_a, '[{"nombre_ref":"A borrar"}]');
+SELECT id AS sol_del, token AS tok_del FROM lote6 \gset
+RESET ROLE;
+SET ROLE anon;
+SELECT pg_temp.ok(ficha_obtener(:sol_del, :'tok_del') IS NOT NULL, 'enlace funciona antes de eliminar');
+SELECT pg_temp.ok(pg_temp.err(format('SELECT solicitud_eliminar(%s)', :sol_del)) LIKE 'permission denied%', 'anon no puede eliminar solicitudes');
+SELECT pg_temp.ok(pg_temp.err(format('SELECT inmueble_eliminar(%s)', :inm_a)) LIKE 'permission denied%', 'anon no puede eliminar propiedades');
+RESET ROLE;
+SET ROLE authenticated;
+SELECT solicitud_eliminar(:sol_del, 'admin@test');
+SELECT pg_temp.ok(NOT EXISTS (SELECT 1 FROM solicitudes WHERE id = :sol_del), 'solicitud pendiente eliminada');
+SELECT pg_temp.ok(EXISTS (SELECT 1 FROM solicitudes_audit WHERE accion = 'solicitud_eliminada' AND (detalles->>'solicitud_id')::bigint = :sol_del),
+  'queda registro de auditoría de la eliminación');
+RESET ROLE;
+SET ROLE anon;
+SELECT pg_temp.ok(ficha_obtener(:sol_del, :'tok_del') IS NULL, 'enlace eliminado deja de funcionar');
+SELECT pg_temp.ok(pg_temp.err(format('SELECT ficha_guardar(%s, %L, 1, %L)', :sol_del, :'tok_del', '{"nombre":"X"}')) = 'Solicitud no encontrada',
+  'enlace eliminado no acepta datos');
+RESET ROLE;
+
+-- 16b. Completada de propietario: el propietario sigue registrado, con sus
+--      fotos y sus vínculos (incluida su otra propiedad).
+SET ROLE authenticated;
+SELECT pg_temp.ok((SELECT count(*) FROM inmueble_propietarios WHERE propietario_id = :prop_rob AND desvinculado_at IS NULL) = 2,
+  'antes: Roberto tiene 2 propiedades');
+INSERT INTO storage.objects (bucket_id, name) VALUES
+  ('solicitudes-docs', 'solicitud-' || :sol_prop || '/persona-1/frente-1.jpg'),
+  ('solicitudes-docs', 'solicitud-' || :sol_prop || '/persona-1/dorso-1.jpg'),
+  ('solicitudes-docs', 'solicitud-' || :sol_prop || '/solicitud.pdf');
+SELECT pg_temp.ok(array_length(solicitud_archivos_protegidos(:sol_prop), 1) = 2,
+  'las fotos del DNI del propietario quedan protegidas al borrar la solicitud');
+SELECT pg_temp.ok(array_length(solicitud_archivos_protegidos(:sol_lau), 1) = 2, 'protegidas también las de otro propietario');
+SELECT solicitud_eliminar(:sol_prop, 'admin@test');
+SELECT pg_temp.ok(NOT EXISTS (SELECT 1 FROM solicitudes WHERE id = :sol_prop), 'solicitud completada de propietario eliminada');
+SELECT pg_temp.ok((SELECT datos_completos AND dni_frente_url IS NOT NULL FROM propietarios WHERE id = :prop_rob),
+  'el propietario sigue en el registro con sus datos y fotos');
+SELECT pg_temp.ok((SELECT count(*) FROM inmueble_propietarios WHERE propietario_id = :prop_rob AND desvinculado_at IS NULL) = 2,
+  'eliminar la solicitud no afecta sus propiedades vinculadas');
+SELECT pg_temp.ok((SELECT solicitud_id IS NULL FROM inmueble_propietarios WHERE inmueble_id = :inm_a AND propietario_id = :prop_rob AND desvinculado_at IS NULL),
+  'el vínculo sólo pierde la referencia a la solicitud');
+RESET ROLE;
+SET ROLE anon;
+SELECT pg_temp.ok(ficha_obtener(:sol_prop, :'tok_prop') IS NULL, 'enlace del propietario eliminado deja de funcionar');
+RESET ROLE;
+
+-- 16c. Eliminar la propiedad completa: borra sus solicitudes, desvincula a
+--      los propietarios y no los elimina ni toca sus otras propiedades.
+SET ROLE authenticated;
+SELECT pg_temp.ok((SELECT count(*) FROM solicitudes WHERE inmueble_id = :inm_a) > 0, 'antes: la propiedad tiene solicitudes');
+SELECT inmueble_eliminar(:inm_a, 'admin@test');
+SELECT pg_temp.ok(NOT EXISTS (SELECT 1 FROM inmuebles WHERE id = :inm_a), 'propiedad eliminada');
+SELECT pg_temp.ok(NOT EXISTS (SELECT 1 FROM solicitudes WHERE inmueble_id = :inm_a), 'sus solicitudes se eliminaron');
+SELECT pg_temp.ok((SELECT count(*) FROM propietarios WHERE id IN (:prop_rob, :prop_lau)) = 2, 'los propietarios siguen en el registro');
+SELECT pg_temp.ok(EXISTS (SELECT 1 FROM inmueble_propietarios WHERE inmueble_id = :inm_b AND propietario_id = :prop_rob AND desvinculado_at IS NULL),
+  'Roberto conserva su otra propiedad');
+SELECT pg_temp.ok(EXISTS (SELECT 1 FROM solicitudes_audit WHERE accion = 'inmueble_eliminado' AND (detalles->>'inmueble_id')::bigint = :inm_a),
+  'auditoría de la propiedad eliminada');
+RESET ROLE;
+
+-- ═══ 17. Bucket privado ════════════════════════════════════════════════════
+SELECT pg_temp.ok(NOT (SELECT public FROM storage.buckets WHERE id = 'solicitudes-docs'), 'el bucket de documentos es privado');
 
 \echo '✔ TODOS LOS ESCENARIOS PASARON'

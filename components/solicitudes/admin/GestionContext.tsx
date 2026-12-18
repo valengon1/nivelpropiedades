@@ -130,6 +130,8 @@ export function construirResumenes(d: PanelData): Map<number, ResumenInmueble> {
         // Ya está vinculado; se usa para mostrar avisos (p. ej. DNI repetido).
         const fila = r.propietarios.find((f) => f.propietario?.id === s.propietario_id);
         if (fila && !fila.solicitudOrigen) fila.solicitudOrigen = s;
+        // Propietario ya desvinculado: la solicitud queda en el historial.
+        else if (!fila) r.solicitudesPropietarioCanceladas.push(s);
         continue;
       }
       if (estado === "cancelada") { r.solicitudesPropietarioCanceladas.push(s); continue; }

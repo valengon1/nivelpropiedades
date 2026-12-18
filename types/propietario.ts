@@ -66,12 +66,15 @@ export interface Propietario {
   celular: string;
   email: string;
   notas: string;
+  /** Fotos del DNI (las carga el propietario desde su formulario). */
+  dni_frente_url: string;
+  dni_dorso_url: string;
   datos_completos: boolean;
   created_at: string;
   updated_at: string;
 }
 
-export type PropietarioInput = Omit<Propietario, "id" | "datos_completos" | "created_at" | "updated_at">;
+export type PropietarioInput = Omit<Propietario, "id" | "datos_completos" | "created_at" | "updated_at" | "dni_frente_url" | "dni_dorso_url">;
 
 export const EMPTY_PROPIETARIO: PropietarioInput = {
   nombre: "", apellido: "", dni: "", cuit_cuil: "",
@@ -109,6 +112,8 @@ export function mapDbPropietario(r: Record<string, unknown>): Propietario {
     celular: str(r.celular),
     email: str(r.email),
     notas: str(r.notas),
+    dni_frente_url: str(r.dni_frente_url),
+    dni_dorso_url: str(r.dni_dorso_url),
     datos_completos: Boolean(r.datos_completos),
     created_at: str(r.created_at),
     updated_at: str(r.updated_at),

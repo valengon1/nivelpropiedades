@@ -31,4 +31,6 @@ grep -v '^CREATE ROLE' "$ROOT/tests/fixtures/supabase-stub.sql" | "${D[@]}"
 "${D[@]}" -f "$ROOT/supabase/migrations/20261218000000_propiedades_propietarios.sql" 2>/dev/null
 "${D[@]}" -f "$ROOT/supabase/migrations/20261218000001_seguridad_fichas_publicas.sql" 2>/dev/null
 "${D[@]}" -c "INSERT INTO storage.buckets VALUES ('solicitudes-docs','solicitudes-docs',true) ON CONFLICT DO NOTHING"
+"${D[@]}" -f "$ROOT/supabase/migrations/20261218000002_propietarios_dni_eliminacion.sql" 2>/dev/null
+"${D[@]}" -f "$ROOT/supabase/migrations/20261218000003_bucket_documentos_privado.sql" 2>/dev/null
 echo "✔ Base $DBNAME lista"
