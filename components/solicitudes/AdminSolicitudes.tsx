@@ -1,13 +1,14 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Building2, CheckCircle, ChevronRight, Clock, Home, Loader2, Plus, User, Users, XCircle } from "lucide-react";
+import { Building2, CheckCircle, ChevronRight, Clock, Home, Loader2, Plus, Trash2, User, Users, XCircle } from "lucide-react";
 import { inmuebleUnidad, normalizarBusqueda, normalizarDni, propietarioNombre } from "@/types/propietario";
 import { estadoEfectivo, formatFecha } from "@/lib/solicitudes";
 import { useGestion, type ResumenInmueble } from "./admin/GestionContext";
 import { InmuebleDetalle } from "./admin/InmuebleDetalle";
 import { NuevaSolicitudWizard } from "./admin/NuevaSolicitudWizard";
-import { EmptyState, SearchInput, StatCard, btnPrimary } from "./admin/ui";
+import { Papelera } from "./admin/Papelera";
+import { EmptyState, SearchInput, StatCard, btnPrimary, btnSecondary } from "./admin/ui";
 
 // Pestaña "Solicitudes de datos": las solicitudes se organizan por propiedad.
 // Al entrar a una propiedad se ven sus propietarios e inquilinos por separado.
@@ -32,7 +33,8 @@ function textoBusqueda(r: ResumenInmueble): { texto: string; digitos: string } {
 }
 
 export function AdminSolicitudes() {
-  const { loading, loadError, resumenes, solicitudes, nav, abrirInmueble, reload } = useGestion();
+  const { loading, loadError, resumenes, solicitudes, nav, abrirInmueble, reload, papelera } = useGestion();
+  const [verPapelera, setVerPapelera] = useState(false);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<Filtro>("todas");
   const [showCrear, setShowCrear] = useState(false);
@@ -67,6 +69,9 @@ export function AdminSolicitudes() {
   }, [resumenes, solicitudes, search, filter]);
 
   if (nav.inmuebleId) return <InmuebleDetalle inmuebleId={nav.inmuebleId} />;
+  if (verPapelera) return <Papelera onVolver={() => setVerPapelera(false)} />;
+
+  const enPapelera = papelera.solicitudes.length + papelera.inmuebles.filter((i) => !papelera.solicitudes.some((s) => s.inmueble_id === i.id)).length;
 
   return (
     <div>
@@ -95,6 +100,9 @@ export function AdminSolicitudes() {
             </button>
           ))}
         </div>
+        <button onClick={() => setVerPapelera(true)} className={btnSecondary} title="Lo eliminado se puede consultar y restaurar">
+          <Trash2 size={13} /> Papelera{enPapelera > 0 ? ` (${enPapelera})` : ""}
+        </button>
         <button onClick={() => setShowCrear(true)} className={btnPrimary}>
           <Plus size={14} /> Generar nueva solicitud
         </button>

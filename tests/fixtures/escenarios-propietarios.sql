@@ -217,7 +217,8 @@ SELECT (inmueble_obtener_o_crear('Gral Paz 300 (dup)')).id AS inm_dup \gset
 INSERT INTO inmueble_propietarios (inmueble_id, propietario_id, origen) VALUES (:inm_dup, :prop_rob, 'manual'), (:inm_dup, :prop_lau, 'manual');
 SELECT count(*) FROM solicitudes_crear_lote(:inm_dup, '[{}]');
 SELECT inmueble_fusionar(:inm_dup, :inm_b);
-SELECT pg_temp.ok(NOT EXISTS (SELECT 1 FROM inmuebles WHERE id = :inm_dup), 'propiedad duplicada eliminada al fusionar');
+SELECT pg_temp.ok((SELECT fusionado_en = :inm_b AND eliminado_at IS NOT NULL FROM inmuebles WHERE id = :inm_dup), 'propiedad duplicada queda marcada como fusionada (no se borra)');
+SELECT pg_temp.ok((inmueble_obtener_o_crear('Gral Paz 300 (dup)')).id = :inm_b, 'la dirección fusionada lleva a la propiedad destino');
 SELECT pg_temp.ok((SELECT count(*) FROM inmueble_propietarios WHERE inmueble_id = :inm_b AND desvinculado_at IS NULL) = 2,
   'fusión conserva propietarios sin duplicar vínculos');
 SELECT pg_temp.ok(NOT EXISTS (SELECT 1 FROM solicitudes WHERE inmueble_id = :inm_dup), 'fusión mueve las solicitudes');
@@ -259,8 +260,8 @@ SELECT pg_temp.ok(pg_temp.err(format('SELECT inmueble_eliminar(%s)', :inm_a)) LI
 RESET ROLE;
 SET ROLE authenticated;
 SELECT solicitud_eliminar(:sol_del, 'admin@test');
-SELECT pg_temp.ok(NOT EXISTS (SELECT 1 FROM solicitudes WHERE id = :sol_del), 'solicitud pendiente eliminada');
-SELECT pg_temp.ok(EXISTS (SELECT 1 FROM solicitudes_audit WHERE accion = 'solicitud_eliminada' AND (detalles->>'solicitud_id')::bigint = :sol_del),
+SELECT pg_temp.ok((SELECT eliminada_at IS NOT NULL AND eliminada_por = 'admin@test' FROM solicitudes WHERE id = :sol_del), 'solicitud pendiente a la papelera (se conserva)');
+SELECT pg_temp.ok(EXISTS (SELECT 1 FROM solicitudes_audit WHERE accion = 'solicitud_a_papelera' AND solicitud_id = :sol_del),
   'queda registro de auditoría de la eliminación');
 RESET ROLE;
 SET ROLE anon;
@@ -282,13 +283,14 @@ SELECT pg_temp.ok(array_length(solicitud_archivos_protegidos(:sol_prop), 1) = 2,
   'las fotos del DNI del propietario quedan protegidas al borrar la solicitud');
 SELECT pg_temp.ok(array_length(solicitud_archivos_protegidos(:sol_lau), 1) = 2, 'protegidas también las de otro propietario');
 SELECT solicitud_eliminar(:sol_prop, 'admin@test');
-SELECT pg_temp.ok(NOT EXISTS (SELECT 1 FROM solicitudes WHERE id = :sol_prop), 'solicitud completada de propietario eliminada');
+SELECT pg_temp.ok((SELECT eliminada_at IS NOT NULL FROM solicitudes WHERE id = :sol_prop), 'solicitud completada de propietario a la papelera');
+SELECT pg_temp.ok((SELECT count(*) FROM fichas_personas WHERE solicitud_id = :sol_prop) = 1, 'su ficha se conserva');
 SELECT pg_temp.ok((SELECT datos_completos AND dni_frente_url IS NOT NULL FROM propietarios WHERE id = :prop_rob),
   'el propietario sigue en el registro con sus datos y fotos');
 SELECT pg_temp.ok((SELECT count(*) FROM inmueble_propietarios WHERE propietario_id = :prop_rob AND desvinculado_at IS NULL) = 2,
   'eliminar la solicitud no afecta sus propiedades vinculadas');
-SELECT pg_temp.ok((SELECT solicitud_id IS NULL FROM inmueble_propietarios WHERE inmueble_id = :inm_a AND propietario_id = :prop_rob AND desvinculado_at IS NULL),
-  'el vínculo sólo pierde la referencia a la solicitud');
+SELECT pg_temp.ok((SELECT solicitud_id = :sol_prop FROM inmueble_propietarios WHERE inmueble_id = :inm_a AND propietario_id = :prop_rob AND desvinculado_at IS NULL),
+  'el vínculo conserva la referencia a la solicitud');
 RESET ROLE;
 SET ROLE anon;
 SELECT pg_temp.ok(ficha_obtener(:sol_prop, :'tok_prop') IS NULL, 'enlace del propietario eliminado deja de funcionar');
@@ -299,16 +301,51 @@ RESET ROLE;
 SET ROLE authenticated;
 SELECT pg_temp.ok((SELECT count(*) FROM solicitudes WHERE inmueble_id = :inm_a) > 0, 'antes: la propiedad tiene solicitudes');
 SELECT inmueble_eliminar(:inm_a, 'admin@test');
-SELECT pg_temp.ok(NOT EXISTS (SELECT 1 FROM inmuebles WHERE id = :inm_a), 'propiedad eliminada');
-SELECT pg_temp.ok(NOT EXISTS (SELECT 1 FROM solicitudes WHERE inmueble_id = :inm_a), 'sus solicitudes se eliminaron');
+SELECT pg_temp.ok((SELECT eliminado_at IS NOT NULL FROM inmuebles WHERE id = :inm_a), 'propiedad a la papelera (se conserva)');
+SELECT pg_temp.ok(NOT EXISTS (SELECT 1 FROM solicitudes WHERE inmueble_id = :inm_a AND eliminada_at IS NULL), 'sus solicitudes pasaron a la papelera');
 SELECT pg_temp.ok((SELECT count(*) FROM propietarios WHERE id IN (:prop_rob, :prop_lau)) = 2, 'los propietarios siguen en el registro');
 SELECT pg_temp.ok(EXISTS (SELECT 1 FROM inmueble_propietarios WHERE inmueble_id = :inm_b AND propietario_id = :prop_rob AND desvinculado_at IS NULL),
   'Roberto conserva su otra propiedad');
-SELECT pg_temp.ok(EXISTS (SELECT 1 FROM solicitudes_audit WHERE accion = 'inmueble_eliminado' AND (detalles->>'inmueble_id')::bigint = :inm_a),
+SELECT pg_temp.ok(EXISTS (SELECT 1 FROM solicitudes_audit WHERE accion = 'inmueble_a_papelera' AND (detalles->>'inmueble_id')::bigint = :inm_a),
   'auditoría de la propiedad eliminada');
 RESET ROLE;
 
 -- ═══ 17. Bucket privado ════════════════════════════════════════════════════
 SELECT pg_temp.ok(NOT (SELECT public FROM storage.buckets WHERE id = 'solicitudes-docs'), 'el bucket de documentos es privado');
+
+-- ═══ 18. No se borra nada ═════════════════════════════════════════════════
+SET ROLE authenticated;
+SELECT pg_temp.ok(pg_temp.err(format('DELETE FROM solicitudes WHERE id = %s', :sol_del)) LIKE 'No se permite borrar%', 'el panel no puede borrar solicitudes');
+SELECT pg_temp.ok(pg_temp.err('DELETE FROM fichas_personas') LIKE 'No se permite borrar%', 'no se pueden borrar fichas');
+SELECT pg_temp.ok(pg_temp.err('DELETE FROM propietarios') LIKE 'No se permite borrar%', 'no se pueden borrar propietarios');
+SELECT pg_temp.ok(pg_temp.err('DELETE FROM inmuebles') LIKE 'No se permite borrar%', 'no se pueden borrar propiedades');
+SELECT pg_temp.ok(pg_temp.err('DELETE FROM inmueble_propietarios') LIKE 'No se permite borrar%', 'no se pueden borrar vínculos');
+SELECT pg_temp.ok(pg_temp.err('DELETE FROM solicitudes_audit') LIKE 'No se permite borrar%', 'no se puede borrar la auditoría');
+SELECT pg_temp.ok(pg_temp.err($q$DELETE FROM storage.objects WHERE bucket_id = 'solicitudes-docs'$q$) = ''
+  AND (SELECT count(*) FROM storage.objects WHERE bucket_id = 'solicitudes-docs') > 0, 'el panel no puede borrar fotos ni PDF');
+SELECT pg_temp.ok(pg_temp.err($q$UPDATE storage.objects SET name = 'x' WHERE bucket_id = 'solicitudes-docs'$q$) = ''
+  AND NOT EXISTS (SELECT 1 FROM storage.objects WHERE name = 'x'), 'el panel no puede reemplazar archivos');
+RESET ROLE;
+SELECT pg_temp.ok(pg_temp.err('DELETE FROM solicitudes') LIKE 'No se permite borrar%', 'ni siquiera el superusuario borra solicitudes');
+SELECT pg_temp.ok(pg_temp.err('TRUNCATE solicitudes CASCADE') LIKE 'No se permite borrar%', 'TRUNCATE bloqueado');
+
+-- ═══ 19. Restaurar desde la papelera ══════════════════════════════════════
+SET ROLE authenticated;
+SELECT solicitud_restaurar(:sol_del, 'admin@test');
+RESET ROLE;
+SET ROLE anon;
+SELECT pg_temp.ok(ficha_obtener(:sol_del, :'tok_del') IS NOT NULL, 'solicitud restaurada: su enlace vuelve a funcionar');
+RESET ROLE;
+SET ROLE authenticated;
+SELECT pg_temp.ok((SELECT eliminado_at IS NULL FROM inmuebles WHERE id = :inm_a), 'restaurar una solicitud restaura su propiedad');
+SELECT solicitud_eliminar(:sol_del);
+SELECT inmueble_restaurar(:inm_a, 'admin@test');
+SELECT pg_temp.ok((SELECT eliminado_at IS NULL FROM inmuebles WHERE id = :inm_a), 'propiedad restaurada');
+SELECT pg_temp.ok((SELECT count(*) FROM solicitudes WHERE id = :sol_del AND eliminada_at IS NOT NULL) = 1,
+  'restaurar la propiedad no trae lo que se eliminó por separado');
+SELECT inmueble_eliminar(:inm_a);
+SELECT pg_temp.ok((inmueble_obtener_o_crear('Av. Libertador 4500', '3', 'B')).id = :inm_a, 'volver a cargar una dirección de la papelera la reutiliza');
+SELECT pg_temp.ok((SELECT eliminado_at IS NULL FROM inmuebles WHERE id = :inm_a), '…y la saca de la papelera');
+RESET ROLE;
 
 \echo '✔ TODOS LOS ESCENARIOS PASARON'

@@ -338,7 +338,7 @@ test.describe("Panel de administración", () => {
     expect(sql(`SELECT count(*) FROM inmueble_propietarios WHERE propietario_id = ${propExistenteId} AND desvinculado_at IS NULL`)).toBe("2");
   });
 
-  test("eliminar solicitudes pendientes y completadas: el enlace deja de funcionar y el propietario conserva sus otras propiedades", async ({ page }) => {
+  test("eliminar solicitudes pendientes y completadas: van a la papelera, el enlace deja de funcionar y no se borra nada", async ({ page }) => {
     await useLocalSupabase(page, { admin: true });
     const inmSeg = Number(sql(`SELECT id FROM inmuebles WHERE direccion = 'E2E Segunda ${RUN}'`));
     const pedro = sqlJson<{ id: number }>(`SELECT to_json(p) FROM propietarios p WHERE apellido = 'Nuevo${RUN}'`);
@@ -356,55 +356,84 @@ test.describe("Panel de administración", () => {
     await filaPedro.getByRole("button", { name: /Eliminar solicitud/ }).click();
     const alerta = page.getByRole("alertdialog");
     await expect(alerta).toContainText("El propietario sigue en el registro general");
-    await alerta.getByRole("button", { name: "Eliminar solicitud" }).click();
-    await expect(page.getByText("Solicitud eliminada")).toBeVisible();
-    expect(sql(`SELECT count(*) FROM solicitudes WHERE id = ${solPedro.id}`)).toBe("0");
+    await expect(alerta).toContainText("No se borra ningún dato");
+    await alerta.getByRole("button", { name: "Mover a la papelera" }).click();
+    await expect(page.getByText("Solicitud movida a la papelera")).toBeVisible();
+    await expect.poll(() => sql(`SELECT (eliminada_at IS NOT NULL)::text FROM solicitudes WHERE id = ${solPedro.id}`)).toBe("true");
+    expect(sql(`SELECT count(*) FROM fichas_personas WHERE solicitud_id = ${solPedro.id}`)).toBe("1");
     expect(sql(`SELECT datos_completos::text FROM propietarios WHERE id = ${pedro.id}`)).toBe("true");
     expect(sql(`SELECT count(*) FROM inmueble_propietarios WHERE propietario_id = ${pedro.id} AND desvinculado_at IS NULL`)).toBe("2");
-    // Se borró el PDF pero no las fotos del DNI de su ficha
-    expect(sql(`SELECT string_agg(name, ',' ORDER BY name) FROM storage.objects WHERE name LIKE 'solicitud-${solPedro.id}/%'`))
-      .toBe(`solicitud-${solPedro.id}/persona-1/dorso-1.jpg,solicitud-${solPedro.id}/persona-1/frente-1.jpg`);
+    // No se borra ningún archivo (fotos ni PDF)
+    expect(sql(`SELECT count(*) FROM storage.objects WHERE name LIKE 'solicitud-${solPedro.id}/%'`)).toBe("3");
     await expect(propSel(page).getByText(`Pedro Nuevo${RUN}`)).toBeVisible();
 
     // 2) Solicitud PENDIENTE de inquilinos
     await inqSel(page).locator("div.px-5.py-4", { hasText: "Familia Pérez" }).getByRole("button", { name: "Eliminar", exact: true }).click();
-    await expect(page.getByRole("alertdialog")).toContainText("El enlace dejará de funcionar");
+    await expect(page.getByRole("alertdialog")).toContainText("el enlace deja de funcionar");
     await page.getByRole("alertdialog").getByRole("button", { name: "Volver", exact: true }).click(); // primero se arrepiente
-    expect(sql(`SELECT count(*) FROM solicitudes WHERE id = ${solInq.id}`)).toBe("1");
+    expect(sql(`SELECT (eliminada_at IS NULL)::text FROM solicitudes WHERE id = ${solInq.id}`)).toBe("true");
     await inqSel(page).locator("div.px-5.py-4", { hasText: "Familia Pérez" }).getByRole("button", { name: "Eliminar", exact: true }).click();
-    await page.getByRole("alertdialog").getByRole("button", { name: "Eliminar solicitud" }).click();
-    await expect.poll(() => sql(`SELECT count(*) FROM solicitudes WHERE id = ${solInq.id}`)).toBe("0");
+    await page.getByRole("alertdialog").getByRole("button", { name: "Mover a la papelera" }).click();
+    await expect.poll(() => sql(`SELECT (eliminada_at IS NOT NULL)::text FROM solicitudes WHERE id = ${solInq.id}`)).toBe("true");
+    await expect(inqSel(page).getByText("Familia Pérez")).toHaveCount(0);
 
     // 3) Solicitud COMPLETADA de inquilinos (en la propiedad antigua)
     const inmAnt = Number(sql(`SELECT id FROM inmuebles WHERE direccion = 'E2E Antigua ${RUN}'`));
     sql(`UPDATE solicitudes SET estado = 'completada', fecha_completada = now() WHERE inmueble_id = ${inmAnt} AND tipo = 'inquilino'`);
     await abrirPropiedad(page, `E2E Antigua ${RUN}`);
     await inqSel(page).locator("div.px-5.py-4", { hasText: "Inquilino viejo" }).getByRole("button", { name: "Eliminar", exact: true }).click();
-    await page.getByRole("alertdialog").getByRole("button", { name: "Eliminar solicitud" }).click();
-    await expect.poll(() => sql(`SELECT count(*) FROM solicitudes WHERE inmueble_id = ${inmAnt} AND tipo = 'inquilino'`)).toBe("0");
+    await page.getByRole("alertdialog").getByRole("button", { name: "Mover a la papelera" }).click();
+    await expect.poll(() => sql(`SELECT count(*) FROM solicitudes WHERE inmueble_id = ${inmAnt} AND tipo = 'inquilino' AND eliminada_at IS NOT NULL`)).toBe("1");
 
     // Los enlaces eliminados dejan de funcionar
     for (const s of [solPedro, solInq]) {
       await page.goto(`/ficha/index?id=${s.id}&t=${s.token}`);
       await expect(page.getByRole("heading", { name: "Solicitud no encontrada" })).toBeVisible();
     }
+
+    // Papelera: se ven y se restauran; el enlace vuelve a funcionar
+    await page.goto("/admin");
+    await page.getByRole("button", { name: "Solicitudes de datos" }).click();
+    await page.getByRole("button", { name: /Papelera \(\d+\)/ }).click();
+    await expect(page.getByRole("heading", { name: "Papelera" })).toBeVisible();
+    const filaInq = page.locator("div.px-5.flex-wrap", { hasText: new RegExp(`#${solInq.id} ·`) });
+    await expect(filaInq).toContainText("Familia Pérez");
+    await filaInq.getByRole("button", { name: /Restaurar/ }).click();
+    await expect(page.getByText("Solicitud restaurada")).toBeVisible();
+    await expect(page.getByRole("heading", { name: `E2E Segunda ${RUN}`, level: 2 })).toBeVisible();
+    await expect(inqSel(page).getByText("Familia Pérez")).toBeVisible();
+    await page.goto(`/ficha/index?id=${solInq.id}&t=${solInq.token}`);
+    await expect(page.getByRole("button", { name: "Comenzar" })).toBeVisible();
   });
 
-  test("eliminar una propiedad completa no elimina a sus propietarios ni sus otras propiedades", async ({ page }) => {
+  test("eliminar una propiedad la manda a la papelera sin borrar nada, y se puede restaurar", async ({ page }) => {
     await useLocalSupabase(page, { admin: true });
     const inmAnt = Number(sql(`SELECT id FROM inmuebles WHERE direccion = 'E2E Antigua ${RUN}'`));
     const pendiente = sqlJson<{ id: number; token: string }>(`SELECT to_json(s) FROM solicitudes s WHERE inmueble_id = ${inmAnt} AND tipo = 'propietario'`);
     await abrirPropiedad(page, `E2E Antigua ${RUN}`);
     await page.getByRole("button", { name: "Eliminar", exact: true }).first().click();
     const alerta = page.getByRole("alertdialog");
-    await expect(alerta).toContainText("no se eliminan");
-    await alerta.getByRole("button", { name: "Eliminar propiedad" }).click();
-    await expect(page.getByText("Propiedad eliminada")).toBeVisible();
-    expect(sql(`SELECT count(*) FROM inmuebles WHERE id = ${inmAnt}`)).toBe("0");
+    await expect(alerta).toContainText("No se borra ningún dato");
+    await alerta.getByRole("button", { name: "Mover a la papelera" }).click();
+    await expect(page.getByText("Propiedad movida a la papelera")).toBeVisible();
+    expect(sql(`SELECT (eliminado_at IS NOT NULL)::text FROM inmuebles WHERE id = ${inmAnt}`)).toBe("true");
+    expect(sql(`SELECT count(*) FROM solicitudes WHERE inmueble_id = ${inmAnt} AND eliminada_at IS NULL`)).toBe("0");
     expect(sql(`SELECT count(*) FROM propietarios WHERE id = ${propExistenteId}`)).toBe("1");
     expect(sql(`SELECT count(*) FROM inmueble_propietarios WHERE propietario_id = ${propExistenteId} AND desvinculado_at IS NULL`)).toBe("1"); // E2E Primera
     await page.goto(`/ficha/index?id=${pendiente.id}&t=${pendiente.token}`);
     await expect(page.getByRole("heading", { name: "Solicitud no encontrada" })).toBeVisible();
+
+    // Restaurar la propiedad: vuelve con sus solicitudes y su propietario
+    await page.goto("/admin");
+    await page.getByRole("button", { name: "Solicitudes de datos" }).click();
+    await page.getByRole("button", { name: /Papelera/ }).click();
+    await page.locator("section", { hasText: `E2E Antigua ${RUN}` }).getByRole("button", { name: /Restaurar propiedad/ }).click();
+    await expect(page.getByText("Propiedad restaurada")).toBeVisible();
+    await expect(page.getByRole("heading", { name: `E2E Antigua ${RUN}`, level: 2 })).toBeVisible();
+    await expect(propSel(page).getByText(`Ana Existente${RUN}`)).toBeVisible();
+    expect(sql(`SELECT count(*) FROM inmueble_propietarios WHERE propietario_id = ${propExistenteId} AND desvinculado_at IS NULL`)).toBe("2");
+    await page.goto(`/ficha/index?id=${pendiente.id}&t=${pendiente.token}`);
+    await expect(page.getByRole("button", { name: "Comenzar" })).toBeVisible();
   });
 
   test("cancelar una solicitud pendiente pide confirmación y conserva el historial", async ({ page }) => {

@@ -9,6 +9,9 @@ export interface Inmueble {
   piso: string | null;
   depto: string | null;
   notas: string | null;
+  /** En la papelera (o fusionada en otra propiedad). Nunca se borra. */
+  eliminado_at: string | null;
+  fusionado_en: number | null;
   created_at: string;
   updated_at: string;
 }
@@ -20,6 +23,8 @@ export function mapDbInmueble(r: Record<string, unknown>): Inmueble {
     piso: (r.piso as string) || null,
     depto: (r.depto as string) || null,
     notas: (r.notas as string) || null,
+    eliminado_at: (r.eliminado_at as string) || null,
+    fusionado_en: (r.fusionado_en as number) || null,
     created_at: (r.created_at as string) || "",
     updated_at: (r.updated_at as string) || "",
   };

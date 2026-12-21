@@ -17,6 +17,9 @@ export interface Solicitud {
   cancelada_at: string | null;
   /** Aviso generado por el sistema (p. ej. DNI ya registrado). */
   nota_sistema: string | null;
+  /** En la papelera (nunca se borra: se puede restaurar). */
+  eliminada_at: string | null;
+  eliminada_por: string | null;
   direccion: string;
   nombre_ref: string | null;
   cantidad_personas: number;
@@ -171,6 +174,8 @@ export function mapDbSolicitud(r: Record<string, unknown>): Solicitud {
     desvinculada_at: (r.desvinculada_at as string) || null,
     cancelada_at: (r.cancelada_at as string) || null,
     nota_sistema: (r.nota_sistema as string) || null,
+    eliminada_at: (r.eliminada_at as string) || null,
+    eliminada_por: (r.eliminada_por as string) || null,
     direccion: (r.direccion as string) || "",
     nombre_ref: (r.nombre_ref as string) || null,
     cantidad_personas: (r.cantidad_personas as number) || 1,

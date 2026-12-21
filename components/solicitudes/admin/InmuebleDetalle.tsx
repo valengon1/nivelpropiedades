@@ -84,38 +84,35 @@ export function InmuebleDetalle({ inmuebleId }: { inmuebleId: number }) {
       title: `¿Eliminar esta solicitud de ${esProp ? "propietario" : "inquilinos"}?`,
       message: (
         <>
-          <span className="block mb-2">Esta acción no puede deshacerse. El enlace dejará de funcionar de inmediato.</span>
-          {esProp ? (
-            completada
-              ? <span className="block">Se eliminan el formulario enviado y su PDF. <strong>El propietario sigue en el registro general</strong>, con sus datos y fotos del DNI, y vinculado a sus propiedades. Para quitarlo de esta propiedad usá «Desvincular».</span>
-              : <span className="block">Se eliminan los datos que haya cargado hasta ahora. Ningún propietario del registro se ve afectado.</span>
-          ) : (
-            <span className="block">Se eliminan {completada ? "las fichas, fotos del DNI y PDF" : "los datos cargados hasta ahora"} de esta solicitud. Si sólo querés que el enlace deje de funcionar conservando los datos, usá «Cancelar».</span>
+          <span className="block mb-2">La solicitud pasa a la <strong>papelera</strong> y el enlace deja de funcionar de inmediato.</span>
+          <span className="block mb-2">No se borra ningún dato: {completada ? "las fichas, fotos del DNI y PDF" : "lo que se haya cargado"} se conserva y podés restaurarla desde la papelera.</span>
+          {esProp && completada && (
+            <span className="block"><strong>El propietario sigue en el registro general</strong> y vinculado a sus propiedades. Para quitarlo de esta propiedad usá «Desvincular».</span>
           )}
         </>
       ),
-      confirmLabel: "Eliminar solicitud",
-      run: () => run(() => deleteSolicitud(s.id, adminEmail), "Solicitud eliminada", "Error al eliminar"),
+      confirmLabel: "Mover a la papelera",
+      run: () => run(() => deleteSolicitud(s.id, adminEmail), "Solicitud movida a la papelera", "Error al eliminar"),
     });
   };
 
   const solicitudesDeLaPropiedad = g.solicitudes.filter((s) => s.inmueble_id === inm.id);
   const pedirEliminarPropiedad = () =>
     setConfirm({
-      title: "¿Eliminar la propiedad y todas sus solicitudes?",
+      title: "¿Eliminar la propiedad?",
       message: (
         <>
           <span className="block mb-2">
-            Se eliminan <strong>{inmuebleEtiqueta(inm)}</strong> y sus {solicitudesDeLaPropiedad.length} solicitud{solicitudesDeLaPropiedad.length !== 1 ? "es" : ""} (inquilinos y propietarios, pendientes y completadas), con sus fichas, fotos y PDF. Los enlaces dejan de funcionar.
+            <strong>{inmuebleEtiqueta(inm)}</strong> y sus {solicitudesDeLaPropiedad.length} solicitud{solicitudesDeLaPropiedad.length !== 1 ? "es" : ""} pasan a la <strong>papelera</strong>. Los enlaces dejan de funcionar.
           </span>
-          <span className="block">Los propietarios vinculados <strong>no se eliminan</strong>: siguen en el registro general y en sus otras propiedades. Esta acción no puede deshacerse.</span>
+          <span className="block">No se borra ningún dato, foto ni PDF: podés restaurarla desde la papelera. Los propietarios siguen en el registro general y en sus otras propiedades.</span>
         </>
       ),
-      confirmLabel: "Eliminar propiedad",
+      confirmLabel: "Mover a la papelera",
       run: async () => {
         try {
-          await eliminarInmuebleCompleto(inm.id, solicitudesDeLaPropiedad.map((s) => s.id), adminEmail);
-          notify("Propiedad eliminada");
+          await eliminarInmuebleCompleto(inm.id, adminEmail);
+          notify("Propiedad movida a la papelera");
           abrirInmueble(null);
           await reload();
         } catch (e) {

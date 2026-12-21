@@ -200,36 +200,30 @@ export async function setSolicitudDesvinculada(id: number, desvinculada: boolean
   if (error) throw error;
 }
 
-/**
- * Elimina una solicitud (inquilino o propietario, en cualquier estado): el
- * enlace deja de funcionar y se borran sus fichas, fotos y PDF. Los
- * propietarios del registro general no se tocan, y tampoco las fotos del DNI
- * que forman parte de su ficha.
- */
+// Nada se borra: "Eliminar" mueve a la papelera (el enlace deja de funcionar
+// y la solicitud sale de las listas) y desde ahí se puede restaurar. La base
+// de datos rechaza cualquier borrado real.
+
+/** Mueve una solicitud (de cualquier tipo o estado) a la papelera. */
 export async function deleteSolicitud(id: number, adminEmail?: string): Promise<void> {
-  await borrarArchivosSolicitud(id);
   const { error } = await supabase.rpc("solicitud_eliminar", { p_id: id, p_admin_email: adminEmail || null });
   if (error) throw error;
 }
 
-/**
- * Elimina una propiedad con todas sus solicitudes (inquilinos y propietarios).
- * Los propietarios se desvinculan pero siguen en el registro general.
- */
-export async function eliminarInmuebleCompleto(inmuebleId: number, solicitudIds: number[], adminEmail?: string): Promise<void> {
-  for (const id of solicitudIds) await borrarArchivosSolicitud(id);
+/** Mueve una propiedad con todas sus solicitudes a la papelera. */
+export async function eliminarInmuebleCompleto(inmuebleId: number, adminEmail?: string): Promise<void> {
   const { error } = await supabase.rpc("inmueble_eliminar", { p_id: inmuebleId, p_admin_email: adminEmail || null });
   if (error) throw error;
 }
 
-async function borrarArchivosSolicitud(id: number): Promise<void> {
-  try {
-    const { data } = await supabase.rpc("solicitud_archivos_protegidos", { p_id: id });
-    const protegidos = new Set(((data as string[] | null) || []).map(rutaDeUrl).filter(Boolean));
-    await deleteStorageFolder(`solicitud-${id}`, protegidos as Set<string>);
-  } catch {
-    // Si falla el borrado de storage, continuar con el borrado de la DB
-  }
+export async function restaurarSolicitud(id: number, adminEmail?: string): Promise<void> {
+  const { error } = await supabase.rpc("solicitud_restaurar", { p_id: id, p_admin_email: adminEmail || null });
+  if (error) throw error;
+}
+
+export async function restaurarInmueble(id: number, adminEmail?: string): Promise<void> {
+  const { error } = await supabase.rpc("inmueble_restaurar", { p_id: id, p_admin_email: adminEmail || null });
+  if (error) throw error;
 }
 
 export async function getFichasPersonas(solicitudId: number): Promise<FichaPersona[]> {
@@ -289,23 +283,6 @@ export async function updateFichaPersonaAdmin(ficha: FichaPersona): Promise<Fich
     .single();
   if (error || !data) throw error || new Error("Error al guardar ficha");
   return mapDbFicha(data as Record<string, unknown>);
-}
-
-async function deleteStorageFolder(folder: string, conservar: Set<string> = new Set()): Promise<void> {
-  const { data } = await supabase.storage.from(BUCKET).list(folder);
-  if (!data || data.length === 0) return;
-  const paths: string[] = [];
-  for (const f of data) {
-    if (f.id) {
-      paths.push(`${folder}/${f.name}`);
-    } else {
-      // Subcarpeta (persona-N): listar su contenido
-      const { data: sub } = await supabase.storage.from(BUCKET).list(`${folder}/${f.name}`);
-      (sub || []).forEach((s) => paths.push(`${folder}/${f.name}/${s.name}`));
-    }
-  }
-  const borrar = paths.filter((p) => !conservar.has(p));
-  if (borrar.length) await supabase.storage.from(BUCKET).remove(borrar);
 }
 
 // ── Acceso a documentos (bucket privado) ──────────────────────

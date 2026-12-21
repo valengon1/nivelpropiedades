@@ -12,11 +12,14 @@ import { getInmuebles, getPropietarios, getVinculos } from "@/lib/propietarios";
 export type Vista = "solicitudes" | "propietarios";
 
 export interface PanelData {
+  /** Propiedades y solicitudes activas (sin las de la papelera). */
   inmuebles: Inmueble[];
   solicitudes: Solicitud[];
   fichas: FichaResumen[];
   propietarios: Propietario[];
   vinculos: InmueblePropietario[];
+  /** Papelera: nada se borra, se puede restaurar. */
+  papelera: { solicitudes: Solicitud[]; inmuebles: Inmueble[]; todosInmuebles: Inmueble[] };
 }
 
 // ── Modelo derivado de una propiedad ──────────────────────────
@@ -218,7 +221,10 @@ export function GestionProvider({
   notify: (msg: string) => void;
   children: React.ReactNode;
 }) {
-  const [data, setData] = useState<PanelData>({ inmuebles: [], solicitudes: [], fichas: [], propietarios: [], vinculos: [] });
+  const [data, setData] = useState<PanelData>({
+    inmuebles: [], solicitudes: [], fichas: [], propietarios: [], vinculos: [],
+    papelera: { solicitudes: [], inmuebles: [], todosInmuebles: [] },
+  });
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [inmuebleId, setInmuebleId] = useState<number | null>(null);
@@ -226,10 +232,22 @@ export function GestionProvider({
 
   const reload = useCallback(async () => {
     try {
-      const [inmuebles, solicitudes, fichas, propietarios, vinculos] = await Promise.all([
+      const [todosInmuebles, todas, fichas, propietarios, vinculos] = await Promise.all([
         getInmuebles(), getSolicitudes(), getFichasResumen(), getPropietarios(), getVinculos(),
       ]);
-      setData({ inmuebles, solicitudes, fichas, propietarios, vinculos });
+      setData({
+        inmuebles: todosInmuebles.filter((i) => !i.eliminado_at),
+        solicitudes: todas.filter((s) => !s.eliminada_at),
+        fichas,
+        propietarios,
+        vinculos,
+        papelera: {
+          solicitudes: todas.filter((s) => s.eliminada_at).sort((a, b) => (b.eliminada_at || "").localeCompare(a.eliminada_at || "")),
+          // Las fusionadas no van a la papelera: sus datos ya están en la otra propiedad.
+          inmuebles: todosInmuebles.filter((i) => i.eliminado_at && !i.fusionado_en),
+          todosInmuebles,
+        },
+      });
       setLoadError("");
     } catch (e) {
       setLoadError(errorMessage(e, "Error al cargar los datos"));
