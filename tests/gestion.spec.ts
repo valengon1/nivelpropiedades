@@ -297,7 +297,7 @@ test.describe("Panel de administración", () => {
     expect(sql(`SELECT count(*) FROM inmueble_propietarios WHERE inmueble_id = ${vieja.inmueble_id} AND propietario_id = ${propExistenteId} AND desvinculado_at IS NULL`)).toBe("1");
   });
 
-  test("registro de propietarios: buscar, ver documentación, editar y desvincular", async ({ page }) => {
+  test("registro de propietarios: buscar, ver documentación, imprimir, editar y desvincular", async ({ page }, testInfo) => {
     await useLocalSupabase(page, { admin: true });
     await page.goto("/admin");
     await page.getByRole("button", { name: "Propietarios", exact: true }).click();
@@ -315,6 +315,25 @@ test.describe("Panel de administración", () => {
     for (const src of await fotos.evaluateAll((els) => els.map((e) => (e as HTMLImageElement).src))) {
       expect(src).toContain("/storage/v1/object/sign/solicitudes-docs/");
     }
+
+    // Imprimir ficha: arma la hoja A4 (oculta en pantalla) y abre el diálogo de impresión
+    await page.evaluate(() => { (window as unknown as { impresiones: number }).impresiones = 0; window.print = () => { (window as unknown as { impresiones: number }).impresiones++; }; });
+    await page.getByRole("button", { name: /Imprimir ficha/ }).click();
+    await expect.poll(() => page.evaluate(() => (window as unknown as { impresiones: number }).impresiones)).toBe(1);
+    const hoja = page.locator("#ficha-imprimible");
+    await expect(hoja).toBeHidden(); // en pantalla no se ve
+    await expect(hoja).toContainText(`Ana Existente${RUN}`);
+    await expect(hoja).toContainText(`DNI ${dniExistente}`);
+    await expect(hoja).toContainText(`E2E Primera ${RUN}`);
+    await expect(hoja).toContainText(`E2E Antigua ${RUN}`);
+    const fotosHoja = await hoja.locator("figure img").evaluateAll((els) => els.map((e) => (e as HTMLImageElement).src));
+    expect(fotosHoja).toHaveLength(2);
+    for (const src of fotosHoja) expect(src).toContain("/storage/v1/object/sign/solicitudes-docs/");
+    await page.emulateMedia({ media: "print" });
+    await expect(hoja).toBeVisible(); // al imprimir solo se ve la hoja
+    await expect(page.getByRole("button", { name: /Editar datos/ })).toBeHidden();
+    await page.pdf({ path: testInfo.outputPath("ficha-propietario.pdf"), format: "A4", printBackground: true, preferCSSPageSize: true });
+    await page.emulateMedia({ media: "screen" });
 
     // Editar: se refleja en todas las propiedades
     await page.getByRole("button", { name: /Editar datos/ }).click();

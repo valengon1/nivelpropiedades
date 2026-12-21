@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { ArrowLeft, Building2, ChevronRight, Eye, Link2, Loader2, Pencil, Plus, Unlink, User } from "lucide-react";
+import { ArrowLeft, Building2, ChevronRight, Eye, Link2, Loader2, Pencil, Plus, Printer, Unlink, User } from "lucide-react";
 import type { Solicitud } from "@/types/solicitud";
 import { ESTADO_CIVIL_LABELS } from "@/types/solicitud";
 import { type Inmueble, inmuebleEtiqueta, inmuebleUnidad, propietarioNombre } from "@/types/propietario";
@@ -16,6 +16,7 @@ import {
   ConfirmModal, EmptyState, EstadoBadge, FotosDni, Modal, btnPrimary, btnSecondary, btnSm, btnSmDanger,
 } from "@/components/solicitudes/admin/ui";
 import { PropietarioForm } from "./PropietarioForm";
+import { ImprimirPropietario } from "./ImprimirPropietario";
 
 /** Ficha individual de un propietario: datos personales y propiedades vinculadas. */
 export function PropietarioFicha({ propietarioId }: { propietarioId: number }) {
@@ -25,6 +26,9 @@ export function PropietarioFicha({ propietarioId }: { propietarioId: number }) {
   const [vincular, setVincular] = useState(false);
   const [verSol, setVerSol] = useState<Solicitud | null>(null);
   const [aDesvincular, setADesvincular] = useState<{ vinculoId: number; inm: Inmueble } | null>(null);
+  // Cada clic en "Imprimir ficha" vuelve a montar la hoja imprimible (key) y abre el diálogo.
+  const [impresion, setImpresion] = useState(0);
+  const [preparando, setPreparando] = useState(false);
 
   const inmById = useMemo(() => new Map(inmuebles.map((i) => [i.id, i])), [inmuebles]);
   const activos = vinculos.filter((v) => v.propietario_id === propietarioId && !v.desvinculado_at);
@@ -71,6 +75,13 @@ export function PropietarioFicha({ propietarioId }: { propietarioId: number }) {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <EstadoBadge estado={p.datos_completos ? "completado" : "incompleto"} label={p.datos_completos ? "Datos completos" : "Datos pendientes"} />
+          <button
+            onClick={() => { setPreparando(true); setImpresion((n) => n + 1); }}
+            disabled={preparando}
+            className={btnSecondary}
+          >
+            {preparando ? <Loader2 size={13} className="animate-spin" /> : <Printer size={13} />} Imprimir ficha
+          </button>
           <button onClick={() => setEditar(true)} className={btnSecondary}><Pencil size={13} /> Editar datos</button>
         </div>
       </div>
@@ -209,6 +220,17 @@ export function PropietarioFicha({ propietarioId }: { propietarioId: number }) {
           propietarioId={p.id}
           excluir={activos.map((v) => v.inmueble_id)}
           onClose={() => setVincular(false)}
+        />
+      )}
+      {impresion > 0 && (
+        <ImprimirPropietario
+          key={impresion}
+          p={p}
+          propiedades={activos.flatMap((v) => {
+            const inm = inmById.get(v.inmueble_id);
+            return inm ? [{ etiqueta: inmuebleEtiqueta(inm), desde: formatFecha(v.created_at) }] : [];
+          })}
+          onListo={() => setPreparando(false)}
         />
       )}
       {verSol && <SolicitudDatosModal sol={verSol} onClose={() => setVerSol(null)} />}
